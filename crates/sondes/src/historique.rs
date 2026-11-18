@@ -96,10 +96,10 @@ impl Historique {
                 continue;
             };
             for ligne in contenu.lines() {
-                if let Ok(e) = serde_json::from_str::<Echantillon>(ligne) {
-                    if e.instant >= depuis {
-                        v.push(e);
-                    }
+                if let Ok(e) = serde_json::from_str::<Echantillon>(ligne)
+                    && e.instant >= depuis
+                {
+                    v.push(e);
                 }
             }
         }
@@ -118,11 +118,12 @@ impl Historique {
         let mut supprimes = 0;
         for entry in entries.flatten() {
             let nom = entry.file_name().to_string_lossy().into_owned();
-            if let Some(jour) = parser_nom_fichier(&nom) {
-                if jour_actuel - jour > 30 {
-                    std::fs::remove_file(entry.path())?;
-                    supprimes += 1;
-                }
+            let Some(jour) = parser_nom_fichier(&nom) else {
+                continue;
+            };
+            if jour_actuel - jour > 30 {
+                std::fs::remove_file(entry.path())?;
+                supprimes += 1;
             }
         }
         Ok(supprimes)
