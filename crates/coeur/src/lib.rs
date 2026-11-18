@@ -1,10 +1,15 @@
 pub mod echantillon;
+pub mod inventaire;
 pub mod moteur;
 pub mod niveau;
 pub mod seuils;
 pub mod vitesse;
 
 pub use echantillon::Echantillon;
+pub use inventaire::{
+    Action, Demandeur, Element, EtatVcs, Faits, Famille, Genre, Inventaire, Obstacle, classer,
+    decider,
+};
 pub use moteur::{Etat, Evenement, Moteur};
 pub use niveau::{Niveau, niveau_brut};
 pub use seuils::{Palier, Seuils};
