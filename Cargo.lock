@@ -354,6 +354,7 @@ dependencies = [
  "etiage-coeur",
  "libc",
  "serde",
+ "serde_json",
  "tracing",
 ]
 
