@@ -1,0 +1,4 @@
+# étiage surveille les disques qui se remplissent à cause des builds Rust :
+# son propre dépôt ne doit pas contribuer au problème.
+[build]
+incremental = false

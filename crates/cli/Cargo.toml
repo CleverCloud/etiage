@@ -1,0 +1,20 @@
+[package]
+name = "etiage"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "etiage"
+path = "src/main.rs"
+
+[dependencies]
+etiage-coeur.workspace = true
+etiage-sondes.workspace = true
+etiage-serveur.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "etiage-sondes"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+etiage-coeur.workspace = true
+serde.workspace = true
+libc.workspace = true
+tracing.workspace = true

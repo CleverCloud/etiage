@@ -1,0 +1,23 @@
+# La CI tourne sous Linux et ne couvre que la crate `coeur`, qui est pure ;
+# les autres crates dépendent d'API macOS (libc::statfs, proc_listallpids,
+# notifications) et sont vérifiées par scripts/verifier.sh sur le poste.
+default:
+  image: rust:1.100
+
+stages:
+  - test
+
+format:
+  stage: test
+  script:
+    - cargo fmt --all --check
+
+clippy:
+  stage: test
+  script:
+    - cargo clippy -p etiage-coeur --all-targets -- -D warnings
+
+tests:
+  stage: test
+  script:
+    - cargo test -p etiage-coeur
