@@ -45,7 +45,7 @@ pub fn parcours_complet(racines: &[PathBuf], domicile: &Path, annuler: &AtomicBo
         match std::fs::symlink_metadata(racine) {
             Ok(meta) if meta.is_dir() => {
                 let dev = meta.dev();
-                explorer(&racine, dev, &mut trouves, &mut partiel, annuler);
+                explorer(racine, dev, &mut trouves, &mut partiel, annuler);
             }
             Ok(_) => partiel = true,  // racine qui n'est pas un répertoire
             Err(_) => partiel = true, // racine absente : disque externe débranché, etc.
@@ -270,7 +270,7 @@ mod tests {
         ecrire(&p.join("Cargo.toml"), 10);
         ecrire(&p.join("target/debug/incremental/x"), 100);
         let annuler = AtomicBool::new(false);
-        let r = parcours_complet(&[d.clone()], &d, &annuler);
+        let r = parcours_complet(std::slice::from_ref(&d), &d, &annuler);
         let target = r.trouves.iter().find(|t| t.genre == Genre::Target).unwrap();
         assert_eq!(target.chemin, p.join("target"));
         assert_eq!(target.projet, Some(p.clone()));
@@ -295,7 +295,7 @@ mod tests {
             100,
         );
         let annuler = AtomicBool::new(false);
-        let r = parcours_complet(&[d.clone()], &d, &annuler);
+        let r = parcours_complet(std::slice::from_ref(&d), &d, &annuler);
         assert!(r.trouves.iter().any(|t| t.genre == Genre::Target));
         assert!(r.trouves.iter().all(|t| t.genre != Genre::Incremental));
         std::fs::remove_dir_all(&d).ok();
@@ -306,7 +306,7 @@ mod tests {
         let d = tmp();
         ecrire(&d.join("photos/target/debug/x"), 100);
         let annuler = AtomicBool::new(false);
-        let r = parcours_complet(&[d.clone()], &d, &annuler);
+        let r = parcours_complet(std::slice::from_ref(&d), &d, &annuler);
         assert!(r.trouves.is_empty(), "{:?}", r.trouves);
         std::fs::remove_dir_all(&d).ok();
     }
@@ -321,9 +321,9 @@ mod tests {
         ecrire(&p.join("target/release/y"), 2 * MIO);
         let annuler = AtomicBool::new(false);
         let (avec, _) = mesurer(&p.join("target"), &[], &annuler).unwrap();
-        let (sans, _) = mesurer(&p.join("target"), &[inc.clone()], &annuler).unwrap();
+        let (sans, _) = mesurer(&p.join("target"), std::slice::from_ref(&inc), &annuler).unwrap();
         assert!(avec >= 3 * MIO, "avec = {avec}");
-        assert!(sans >= 2 * MIO && sans < 3 * MIO, "sans = {sans}");
+        assert!((2 * MIO..3 * MIO).contains(&sans), "sans = {sans}");
         std::fs::remove_dir_all(&d).ok();
     }
 
@@ -346,7 +346,7 @@ mod tests {
         std::fs::create_dir_all(d.join("a")).unwrap();
         std::os::unix::fs::symlink(d.join("a"), d.join("a/boucle")).unwrap();
         let annuler = AtomicBool::new(false);
-        let r = parcours_complet(&[d.clone()], &d, &annuler); // termine sans panique
+        let r = parcours_complet(std::slice::from_ref(&d), &d, &annuler); // termine sans panique
         assert!(r.trouves.is_empty());
         std::fs::remove_dir_all(&d).ok();
     }
@@ -366,7 +366,7 @@ mod tests {
             std::fs::set_permissions(&bloque, std::fs::Permissions::from_mode(0o000)).unwrap();
         }
         let annuler = AtomicBool::new(false);
-        let r = parcours_complet(&[d.clone()], &d, &annuler);
+        let r = parcours_complet(std::slice::from_ref(&d), &d, &annuler);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -383,7 +383,7 @@ mod tests {
         ecrire(&d.join("p/Cargo.toml"), 10);
         ecrire(&d.join("p/target/release/x"), 100);
         let annuler = AtomicBool::new(true);
-        let r = parcours_complet(&[d.clone()], &d, &annuler);
+        let r = parcours_complet(std::slice::from_ref(&d), &d, &annuler);
         assert!(r.trouves.is_empty());
         std::fs::remove_dir_all(&d).ok();
     }
