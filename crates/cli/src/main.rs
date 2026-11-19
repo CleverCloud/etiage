@@ -1,6 +1,8 @@
 mod commandes;
 mod hook;
+mod installer;
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -53,6 +55,13 @@ enum SousCommande {
         /// Harnais cible : `claude-code`.
         harnais: String,
     },
+    /// Pose le binaire dans ~/.local/bin et le LaunchAgent, puis affiche les
+    /// blocs de configuration à ajouter à la main.
+    Installer {
+        /// Affiche ce qui serait fait sans rien toucher.
+        #[arg(long)]
+        a_blanc: bool,
+    },
 }
 
 #[tokio::main]
@@ -99,6 +108,23 @@ async fn main() -> ExitCode {
             } else {
                 eprintln!("etiage : harnais inconnu « {harnais} » (attendu : claude-code)");
                 ExitCode::from(2)
+            }
+        }
+        SousCommande::Installer { a_blanc } => {
+            let home = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/"));
+            let binaire = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("etiage"));
+            let uid = unsafe { libc::getuid() };
+            match installer::installer(a_blanc, !a_blanc, &home, &binaire, &dossier, uid) {
+                Ok(texte) => {
+                    println!("{texte}");
+                    ExitCode::from(0)
+                }
+                Err(e) => {
+                    eprintln!("etiage : installation échouée : {e}");
+                    ExitCode::from(1)
+                }
             }
         }
     }
