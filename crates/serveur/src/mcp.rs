@@ -12,7 +12,8 @@ use rmcp::model::{
     ErrorData, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
     ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
     ResourceContents, ResourceUpdatedNotification, ResourceUpdatedNotificationParam,
-    ServerCapabilities, ServerConfig, ServerNotification, Tool,
+    ServerCapabilities, ServerConfig, ServerNotification, SubscribeRequestParams, Tool,
+    UnsubscribeRequestParams,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -26,15 +27,15 @@ pub const URI_ETAT: &str = "etiage://etat";
 /// Outils exposés aux agents.
 pub struct ServeurMcp {
     demon: Arc<Demon>,
-    /// Pairs des clients vus en requête : recevra les notifications de ressource.
-    peers: Arc<Mutex<Vec<Peer<RoleServer>>>>,
+    /// Clients abonnés à la ressource etiage://etat.
+    abonnes: Arc<Mutex<Vec<Peer<RoleServer>>>>,
 }
 
 impl Clone for ServeurMcp {
     fn clone(&self) -> Self {
         Self {
             demon: self.demon.clone(),
-            peers: self.peers.clone(),
+            abonnes: self.abonnes.clone(),
         }
     }
 }
@@ -141,12 +142,37 @@ impl ServerHandler for ServeurMcp {
         })
     }
 
+    #[allow(deprecated)]
+    async fn subscribe(
+        &self,
+        request: SubscribeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        if request.uri == URI_ETAT {
+            self.abonnes.lock().unwrap().push(context.peer.clone());
+            Ok(())
+        } else {
+            Err(ErrorData::resource_not_found(
+                format!("ressource inconnue : {}", request.uri),
+                None,
+            ))
+        }
+    }
+
+    #[allow(deprecated)]
+    async fn unsubscribe(
+        &self,
+        _request: UnsubscribeRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        Ok(())
+    }
+
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        context: RequestContext<RoleServer>,
+        _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        self.peers.lock().unwrap().push(context.peer.clone());
         let resultat = match request.name.as_ref() {
             "disque_etat" => {
                 CallToolResult::success(vec![ContentBlock::json(self.contenu_etat())?])
@@ -224,12 +250,12 @@ impl ServerHandler for ServeurMcp {
 pub async fn servir_mcp(demon: Arc<Demon>, port: u16) -> anyhow::Result<()> {
     let serveur = ServeurMcp {
         demon: demon.clone(),
-        peers: Arc::new(Mutex::new(Vec::new())),
+        abonnes: Arc::new(Mutex::new(Vec::new())),
     };
 
     // Notifications de la ressource etiage://etat aux clients abonnés.
     let mut rx = demon.abonne_evenements();
-    let peers = serveur.peers.clone();
+    let abonnes = serveur.abonnes.clone();
     tokio::spawn(async move {
         while let Ok(ev) = rx.recv().await {
             if matches!(ev, Evenement::Montee { .. } | Evenement::Descente { .. }) {
@@ -238,7 +264,7 @@ pub async fn servir_mcp(demon: Arc<Demon>, port: u16) -> anyhow::Result<()> {
                         URI_ETAT,
                     )),
                 );
-                let tous: Vec<Peer<RoleServer>> = peers.lock().unwrap().clone();
+                let tous: Vec<Peer<RoleServer>> = abonnes.lock().unwrap().clone();
                 for peer in tous {
                     let _ = peer.send_notification(notification.clone()).await;
                 }

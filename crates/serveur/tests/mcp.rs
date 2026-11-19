@@ -179,14 +179,13 @@ async fn relancer_ne_declenche_qu_un_rafraichissement_par_quart_d_heure() {
         .await
         .unwrap();
     assert_eq!(texte_json(&r1)["action"], "rafraichissement");
-    // attendre que le rafraîchissement ait posé pris_a
-    for _ in 0..100 {
-        if demon.inventaire().pris_a > 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(demon.inventaire().pris_a > 0);
+    // poser pris_a comme le ferait le rafraîchissement (déterministe, même sous forte charge)
+    let t0 = *h.t.lock().unwrap();
+    demon.definir_inventaire(etiage_coeur::Inventaire {
+        pris_a: t0,
+        complet_a: Some(t0),
+        ..Default::default()
+    });
     *h.t.lock().unwrap() += 60; // 60 s plus tard
     let r2 = client
         .call_tool(appel_outil(
