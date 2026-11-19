@@ -214,6 +214,14 @@ impl Demon {
                 )
             })?;
         tracing::info!("étiage écoute sur 127.0.0.1:{}", self.inner.config.port_cli);
+        // Le serveur MCP tourne à côté, sur son propre port.
+        let port_mcp = self.inner.config.port_mcp;
+        let d = self.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::mcp::servir_mcp(d, port_mcp).await {
+                tracing::warn!("serveur MCP : {e}");
+            }
+        });
         // Inventaire initial.
         let d = self.clone();
         tokio::spawn(async move {
