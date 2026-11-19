@@ -4,11 +4,24 @@ use crate::seuils::{Palier, Seuils};
 
 /// Niveau d'alerte, du moins au plus grave.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Niveau {
     Ok,
     Attention,
     Alerte,
     Critique,
+}
+
+impl Niveau {
+    /// Nom en français, en minuscules : « ok », « attention », « alerte », « critique ».
+    pub fn nom(&self) -> &'static str {
+        match self {
+            Niveau::Ok => "ok",
+            Niveau::Attention => "attention",
+            Niveau::Alerte => "alerte",
+            Niveau::Critique => "critique",
+        }
+    }
 }
 
 fn franchi(libres: u64, restant_s: Option<u64>, p: &Palier) -> bool {

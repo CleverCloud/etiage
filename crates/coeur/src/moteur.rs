@@ -166,6 +166,10 @@ impl Moteur {
         self.acquitte_jusqu_a = Some(jusqu_a);
     }
 
+    pub fn acquitte_jusqu_a(&self) -> Option<u64> {
+        self.acquitte_jusqu_a
+    }
+
     fn fenetre(&self) -> Vec<Echantillon> {
         self.echantillons.iter().copied().collect()
     }

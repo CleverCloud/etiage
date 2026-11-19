@@ -6,7 +6,7 @@ use etiage_coeur::Genre;
 use std::os::unix::fs::MetadataExt;
 
 /// Un répertoire de build ou un cache trouvé par le parcours.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Trouve {
     pub chemin: PathBuf,
     pub genre: Genre,
