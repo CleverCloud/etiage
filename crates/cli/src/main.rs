@@ -1,4 +1,5 @@
 mod commandes;
+mod hook;
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -47,6 +48,11 @@ enum SousCommande {
         #[arg(long)]
         pendant: String,
     },
+    /// Sortie pour un hook de harnais d'agent (ne bloque jamais, sort 0).
+    Hook {
+        /// Harnais cible : `claude-code`.
+        harnais: String,
+    },
 }
 
 #[tokio::main]
@@ -81,6 +87,19 @@ async fn main() -> ExitCode {
         }
         SousCommande::Acquitter { pendant } => {
             commandes::acquitter(config.port_cli, &pendant, maintenant).await
+        }
+        SousCommande::Hook { harnais } => {
+            if harnais == "claude-code" {
+                let texte =
+                    hook::lancer_hook_claude_code(config.port_cli, &dossier, maintenant).await;
+                if !texte.is_empty() {
+                    println!("{texte}");
+                }
+                ExitCode::from(0) // un hook ne fait jamais échouer une session
+            } else {
+                eprintln!("etiage : harnais inconnu « {harnais} » (attendu : claude-code)");
+                ExitCode::from(2)
+            }
         }
     }
 }
