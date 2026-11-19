@@ -12,4 +12,10 @@ tokio.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 libc.workspace = true
+# axum sert le transport streamable HTTP de rmcp (comme dans ses propres tests)
+axum = { version = "0.8", features = ["http1"] }
 rmcp.workspace = true
+
+[dev-dependencies]
+# client MCP réel pour les tests d'intégration (HTTP loopback uniquement)
+rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }

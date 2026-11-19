@@ -44,6 +44,7 @@ struct Inner {
     annuler: AtomicBool,
     services: Vec<etiage_sondes::Service>,
     dernier_auto_s: Mutex<u64>,
+    evenements: tokio::sync::broadcast::Sender<Evenement>,
 }
 
 /// Le démon : un tour de mesure toutes les `periode_s`, un serveur de commande
@@ -79,6 +80,7 @@ impl Demon {
                 annuler: AtomicBool::new(false),
                 services,
                 dernier_auto_s: Mutex::new(0),
+                evenements: tokio::sync::broadcast::channel(64).0,
             }),
         }
     }
@@ -105,6 +107,10 @@ impl Demon {
             tracing::warn!("écriture historique : {err}");
         }
         let events = self.inner.moteur.lock().unwrap().avancer(e);
+        for ev in &events {
+            // best effort : aucun abonné ne doit faire échouer un tour
+            let _ = self.inner.evenements.send(ev.clone());
+        }
         for ev in &events {
             match ev {
                 Evenement::Montee { vers, .. } => self.notifier_pour(*vers),
@@ -185,6 +191,16 @@ impl Demon {
 
     pub fn acquitte_jusqu_a(&self) -> Option<u64> {
         self.inner.moteur.lock().unwrap().acquitte_jusqu_a()
+    }
+
+    /// Heure actuelle du démon (pour les âges).
+    pub fn maintenant(&self) -> u64 {
+        self.inner.sondes.horloge.maintenant()
+    }
+
+    /// Canal des événements de niveau (montées, descentes, rappels).
+    pub fn abonne_evenements(&self) -> tokio::sync::broadcast::Receiver<Evenement> {
+        self.inner.evenements.subscribe()
     }
 
     /// Boucle : un tour toutes les `periode_s`, écoute du port de la commande.
