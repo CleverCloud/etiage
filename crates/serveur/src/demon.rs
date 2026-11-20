@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::anyhow;
 use etiage_coeur::{
     Action, Demandeur, Echantillon, Element, Etat, Evenement, GIO, Genre, Inventaire, Moteur,
-    Niveau, classer, decider, formater_duree,
+    Niveau, classer, decider, formater_duree, nom_poste,
 };
 use etiage_sondes::{
     Contexte, Historique, Horloge, Notifieur, SondeDisque, SondeProcessus, Trouve, faits, mesurer,
@@ -263,7 +263,7 @@ impl Demon {
         if let Some(top) = inv.elements.first() {
             corps += &format!(
                 " Plus gros poste : {} ({} Gio).",
-                nom_poste(Path::new(&top.chemin)),
+                nom_poste(&top.chemin),
                 top.octets / GIO
             );
         }
@@ -273,17 +273,6 @@ impl Demon {
             .notifieur
             .notifier(&format!("Disque : {}", niveau.nom()), &corps);
     }
-}
-
-/// Les deux derniers composants d'un chemin : « clever-ai-code-gen/integration ».
-fn nom_poste(chemin: &Path) -> String {
-    let mut composants: Vec<_> = chemin.components().rev().take(2).collect();
-    composants.reverse();
-    composants
-        .iter()
-        .map(|c| c.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 fn charger_index(dossier: &Path) -> Option<Vec<Trouve>> {

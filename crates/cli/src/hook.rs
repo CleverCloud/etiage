@@ -10,7 +10,7 @@ use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
-use etiage_coeur::{Element, Etat, GIO, Niveau, formater_duree};
+use etiage_coeur::{Element, Etat, GIO, Niveau, formater_duree, formater_nombre, nom_poste};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -66,8 +66,8 @@ pub fn texte_alerte(etat: &Etat, plus_gros: &[Element]) -> String {
     let mut s = format!(
         "[etiage] Disque en {} : {} Gio libres sur {}",
         etat.niveau.nom().to_uppercase(),
-        etat.libres / GIO,
-        etat.total / GIO,
+        formater_nombre(etat.libres / GIO),
+        formater_nombre(etat.total / GIO),
     );
     if let Some(r) = etat.restant_s {
         s += &format!(", environ {} avant saturation.", formater_duree(r));
@@ -77,7 +77,13 @@ pub fn texte_alerte(etat: &Etat, plus_gros: &[Element]) -> String {
     if !plus_gros.is_empty() {
         let postes: Vec<String> = plus_gros
             .iter()
-            .map(|e| format!("{} ({} Gio)", e.chemin, e.octets / GIO))
+            .map(|e| {
+                format!(
+                    "{} ({} Gio)",
+                    nom_poste(&e.chemin),
+                    formater_nombre(e.octets / GIO)
+                )
+            })
             .collect();
         s += &format!("\nPlus gros postes récupérables : {}", postes.join(", "));
     }
@@ -200,7 +206,38 @@ mod tests {
         let mut s = Sessions::default();
         let t = traiter(&entree("s1"), Some(&reponse("alerte", 148)), &mut s, 1000);
         assert!(t.contains("ALERTE"), "{t}");
-        assert!(t.contains("148 Gio libres"), "{t}");
+        assert!(t.contains("148 Gio libres sur 1 862"), "{t}");
+    }
+
+    #[test]
+    fn le_texte_alerte_groupe_le_total_et_nomme_les_postes_par_deux_composants() {
+        let etat = Etat {
+            niveau: Niveau::Alerte,
+            depuis: 0,
+            libres: 148 * GIO,
+            total: 1_862 * GIO,
+            debit_court: None,
+            debit_long: None,
+            restant_s: Some(7_800),
+            en_vague: false,
+            rustc: 0,
+        };
+        let plus_gros = vec![Element {
+            chemin: "/Users/quentin/work/clever-ai-code-gen/integration".into(),
+            genre: etiage_coeur::Genre::Target,
+            octets: 101 * GIO,
+            derniere_ecriture: 0,
+            famille: etiage_coeur::Famille::SansObstacleConnu,
+            obstacles: vec![],
+        }];
+        let t = texte_alerte(&etat, &plus_gros);
+        assert!(t.contains("148 Gio libres sur 1 862"), "{t}");
+        assert!(t.contains("environ 2 h 10 avant saturation"), "{t}");
+        assert!(
+            t.contains("clever-ai-code-gen/integration (101 Gio)"),
+            "{t}"
+        );
+        assert!(!t.contains("/Users/quentin"), "{t}");
     }
 
     #[test]

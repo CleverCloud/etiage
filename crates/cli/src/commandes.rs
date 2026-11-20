@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use etiage_coeur::{
-    Echantillon, Element, Etat, GIO, Niveau, Obstacle, formater_duree, parser_duree,
+    Echantillon, Element, Etat, GIO, Niveau, Obstacle, formater_duree, formater_nombre,
+    parser_duree,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -45,19 +46,6 @@ pub fn code_pour_niveau(niveau: Option<Niveau>) -> u8 {
     }
 }
 
-/// Nombre groupé par trois avec une espace : 1862 → « 1 862 ».
-pub fn nombre(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(' ');
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// Ligne de `status` :
 /// `alerte — 148 Gio libres sur 1 862 (92 %), environ 2 h 10 avant saturation, vague en cours (30 rustc)`.
 pub fn ligne_status(etat: Option<&Etat>) -> String {
@@ -67,8 +55,8 @@ pub fn ligne_status(etat: Option<&Etat>) -> String {
     let mut s = format!(
         "{} — {} Gio libres sur {} ({} %)",
         etat.niveau.nom(),
-        nombre(etat.libres / GIO),
-        nombre(etat.total / GIO),
+        formater_nombre(etat.libres / GIO),
+        formater_nombre(etat.total / GIO),
         (etat.libres * 100).checked_div(etat.total).unwrap_or(0),
     );
     if let Some(r) = etat.restant_s {
@@ -86,7 +74,7 @@ pub fn ligne_inventaire(el: &Element, maintenant: u64) -> String {
     let obstacles: Vec<String> = el.obstacles.iter().map(texte_obstacle).collect();
     format!(
         "{} Gio, il y a {}, {}, {}, {}",
-        nombre(el.octets / GIO),
+        formater_nombre(el.octets / GIO),
         formater_duree(age),
         texte_famille(el.famille),
         if obstacles.is_empty() {

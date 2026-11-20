@@ -64,7 +64,8 @@ impl ServeurMcp {
         serde_json::json!({
             "etat": self.demon.etat(),
             "plus_gros": plus_gros,
-            "age_inventaire_s": maintenant.saturating_sub(inv.pris_a),
+            // null tant qu'aucun inventaire n'a jamais été mesuré (pris_a == 0)
+            "age_inventaire_s": (inv.pris_a > 0).then(|| maintenant.saturating_sub(inv.pris_a)),
         })
     }
 

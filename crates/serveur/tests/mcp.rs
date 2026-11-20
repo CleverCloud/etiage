@@ -158,7 +158,51 @@ async fn disque_etat_rend_le_niveau_et_les_plus_gros_postes() {
     let v = texte_json(&r);
     assert_eq!(v["etat"]["niveau"], "attention");
     assert!(v["plus_gros"].as_array().unwrap().len() <= 3);
-    assert!(v["age_inventaire_s"].is_u64());
+    handle.abort();
+    std::fs::remove_dir_all(&d).ok();
+}
+
+#[tokio::test]
+async fn l_age_inventaire_est_null_tant_quaucun_inventaire_n_a_ete_fait() {
+    let d = tmp();
+    let port = port_libre();
+    // pas de tour() : aucun inventaire automatique ne se déclenche
+    let (demon, _h) = demon_sur(&d, 400, port);
+    let handle = tokio::spawn(servir_mcp(demon, port));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let client = client(port).await;
+    let r = client
+        .call_tool(appel_outil("disque_etat", serde_json::json!({})))
+        .await
+        .unwrap();
+    let v = texte_json(&r);
+    // pris_a == 0 : l'âge serait un nombre absurde, il doit être null
+    assert!(v["age_inventaire_s"].is_null());
+    handle.abort();
+    std::fs::remove_dir_all(&d).ok();
+}
+
+#[tokio::test]
+async fn l_age_inventaire_est_un_nombre_apres_un_inventaire() {
+    let d = tmp();
+    let port = port_libre();
+    let (demon, h) = demon_sur(&d, 400, port);
+    let handle = tokio::spawn(servir_mcp(demon.clone(), port));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let t0 = *h.t.lock().unwrap();
+    demon.definir_inventaire(etiage_coeur::Inventaire {
+        pris_a: t0,
+        complet_a: Some(t0),
+        ..Default::default()
+    });
+    *h.t.lock().unwrap() += 60; // 60 s plus tard
+    let client = client(port).await;
+    let r = client
+        .call_tool(appel_outil("disque_etat", serde_json::json!({})))
+        .await
+        .unwrap();
+    let v = texte_json(&r);
+    assert_eq!(v["age_inventaire_s"], 60);
     handle.abort();
     std::fs::remove_dir_all(&d).ok();
 }
