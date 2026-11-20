@@ -33,6 +33,7 @@ le garde en vie. Données (historique, config) dans
 | `etiage acknowledge --for 4h` | fait taire les rappels du niveau courant |
 | `etiage hook claude-code` | sortie pour un hook de harnais (ne bloque jamais, sort 0) |
 | `etiage installer [--dry-run]` | pose le binaire et le LaunchAgent, affiche les blocs de config |
+| `etiage tutorial` | affiche un tutoriel : pourquoi étiage existe et comment l'utiliser |
 
 ## Niveaux
 

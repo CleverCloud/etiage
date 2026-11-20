@@ -1,6 +1,7 @@
 mod commandes;
 mod hook;
 mod installer;
+mod tutoriel;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -65,6 +66,8 @@ enum SousCommande {
         #[arg(long = "dry-run")]
         a_blanc: bool,
     },
+    /// Print a short tutorial: why etiage exists and how to use it.
+    Tutorial,
 }
 
 #[tokio::main]
@@ -113,6 +116,10 @@ async fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         }
+        SousCommande::Tutorial => {
+            print!("{}", tutoriel::texte_tutoriel());
+            ExitCode::from(0)
+        }
         SousCommande::Installer { a_blanc } => {
             let home = std::env::var_os("HOME")
                 .map(PathBuf::from)
@@ -152,6 +159,31 @@ async fn daemon(config: Config, dossier: std::path::PathBuf) -> ExitCode {
         Err(e) => {
             eprintln!("{e}");
             ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn la_cli_se_valide_et_expose_les_commandes_anglaises() {
+        let cmd = Cli::command();
+        let noms: Vec<&str> = cmd.get_subcommands().map(|s| s.get_name()).collect();
+        Cli::command().debug_assert();
+        for attendu in [
+            "daemon",
+            "status",
+            "inventory",
+            "history",
+            "acknowledge",
+            "hook",
+            "installer",
+            "tutorial",
+        ] {
+            assert!(noms.contains(&attendu), "{attendu} absent de {noms:?}");
         }
     }
 }
