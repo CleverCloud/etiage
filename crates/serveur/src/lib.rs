@@ -5,5 +5,5 @@ pub mod protocole;
 
 pub use config::Config;
 pub use demon::{Demon, Sondes};
-pub use mcp::{ServeurMcp, URI_ETAT, servir_mcp};
+pub use mcp::{ServeurMcp, URI_STATE, servir_mcp};
 pub use protocole::repondre;

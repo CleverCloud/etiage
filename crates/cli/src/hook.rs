@@ -61,16 +61,26 @@ pub fn doit_parler(sessions: &Sessions, session_id: &str, niveau: Niveau) -> boo
         .unwrap_or(niveau != Niveau::Ok)
 }
 
-/// Texte pour un niveau au moins `attention`.
+/// Niveau en anglais, pour le texte du hook (lu par le modèle de l'agent).
+fn niveau_anglais(n: Niveau) -> &'static str {
+    match n {
+        Niveau::Ok => "OK",
+        Niveau::Attention => "WARNING",
+        Niveau::Alerte => "ALERT",
+        Niveau::Critique => "CRITICAL",
+    }
+}
+
+/// Texte pour un niveau au moins `attention` (sortie du hook, en anglais).
 pub fn texte_alerte(etat: &Etat, plus_gros: &[Element]) -> String {
     let mut s = format!(
-        "[etiage] Disque en {} : {} Gio libres sur {}",
-        etat.niveau.nom().to_uppercase(),
+        "[etiage] Disk {}: {} GiB free of {}",
+        niveau_anglais(etat.niveau),
         formater_nombre(etat.libres / GIO),
         formater_nombre(etat.total / GIO),
     );
     if let Some(r) = etat.restant_s {
-        s += &format!(", environ {} avant saturation.", formater_duree(r));
+        s += &format!(", about {} until full.", formater_duree(r));
     } else {
         s.push('.');
     }
@@ -79,24 +89,24 @@ pub fn texte_alerte(etat: &Etat, plus_gros: &[Element]) -> String {
             .iter()
             .map(|e| {
                 format!(
-                    "{} ({} Gio)",
+                    "{} ({} GiB)",
                     nom_poste(&e.chemin),
                     formater_nombre(e.octets / GIO)
                 )
             })
             .collect();
-        s += &format!("\nPlus gros postes récupérables : {}", postes.join(", "));
+        s += &format!("\nLargest recoverable items: {}", postes.join(", "));
     }
-    s += "\nAvant toute suppression, interroge l'outil MCP disque_recuperable : il indique
-les obstacles connus (compilation en cours, service, travail non poussé).
-etiage ne supprime rien et ne t'autorise à rien supprimer.";
+    s += "\nBefore deleting anything, call the MCP tool disk_recoverable: it reports
+known obstacles (build in progress, service, unpushed work).
+etiage deletes nothing and does not authorize deleting anything.";
     s
 }
 
 /// Texte au retour à la normale.
 pub fn texte_normal(etat: &Etat) -> String {
     format!(
-        "[etiage] Disque revenu à la normale : {} Gio libres.",
+        "[etiage] Disk back to normal: {} GiB free.",
         etat.libres / GIO
     )
 }
@@ -152,7 +162,7 @@ pub fn traiter(
 pub async fn lancer_hook_claude_code(port: u16, dossier: &Path, maintenant: u64) -> String {
     let mut entree = String::new();
     let _ = std::io::stdin().read_to_string(&mut entree);
-    let requete = json!({"commande": "etat"});
+    let requete = json!({"command": "state"});
     let rep = match tokio::time::timeout(Duration::from_millis(500), demander(port, &requete)).await
     {
         Ok(Ok(rep)) => Some(rep),
@@ -186,7 +196,7 @@ mod tests {
 
     fn reponse(niveau: &str, libres_gio: u64) -> String {
         format!(
-            "{{\"etat\": {{\"niveau\": \"{niveau}\", \"depuis\": 0, \"libres\": {}, \"total\": {}, \"debit_court\": null, \"debit_long\": null, \"restant_s\": null, \"en_vague\": false, \"rustc\": 0}}, \"plus_gros\": []}}",
+            "{{\"state\": {{\"niveau\": \"{niveau}\", \"depuis\": 0, \"libres\": {}, \"total\": {}, \"debit_court\": null, \"debit_long\": null, \"restant_s\": null, \"en_vague\": false, \"rustc\": 0}}, \"top_items\": []}}",
             libres_gio * GIO,
             1_862 * GIO
         )
@@ -205,8 +215,8 @@ mod tests {
     fn une_session_neuve_en_alerte_est_prevenue() {
         let mut s = Sessions::default();
         let t = traiter(&entree("s1"), Some(&reponse("alerte", 148)), &mut s, 1000);
-        assert!(t.contains("ALERTE"), "{t}");
-        assert!(t.contains("148 Gio libres sur 1 862"), "{t}");
+        assert!(t.contains("ALERT"), "{t}");
+        assert!(t.contains("148 GiB free of 1 862"), "{t}");
     }
 
     #[test]
@@ -231,10 +241,10 @@ mod tests {
             obstacles: vec![],
         }];
         let t = texte_alerte(&etat, &plus_gros);
-        assert!(t.contains("148 Gio libres sur 1 862"), "{t}");
-        assert!(t.contains("environ 2 h 10 avant saturation"), "{t}");
+        assert!(t.contains("148 GiB free of 1 862"), "{t}");
+        assert!(t.contains("about 2 h 10 until full"), "{t}");
         assert!(
-            t.contains("clever-ai-code-gen/integration (101 Gio)"),
+            t.contains("clever-ai-code-gen/integration (101 GiB)"),
             "{t}"
         );
         assert!(!t.contains("/Users/quentin"), "{t}");
@@ -253,7 +263,7 @@ mod tests {
         let mut s = Sessions::default();
         assert!(!traiter(&entree("s1"), Some(&reponse("alerte", 148)), &mut s, 1000).is_empty());
         let t = traiter(&entree("s1"), Some(&reponse("critique", 40)), &mut s, 1030);
-        assert!(t.contains("CRITIQUE"), "{t}");
+        assert!(t.contains("CRITICAL"), "{t}");
         assert_eq!(
             traiter(&entree("s1"), Some(&reponse("critique", 40)), &mut s, 1060),
             ""
@@ -265,8 +275,8 @@ mod tests {
         let mut s = Sessions::default();
         traiter(&entree("s1"), Some(&reponse("alerte", 148)), &mut s, 1000);
         let t = traiter(&entree("s1"), Some(&reponse("ok", 412)), &mut s, 2000);
-        assert!(t.contains("revenu à la normale"), "{t}");
-        assert!(t.contains("412 Gio libres"), "{t}");
+        assert!(t.contains("back to normal"), "{t}");
+        assert!(t.contains("412 GiB free"), "{t}");
     }
 
     #[test]
@@ -306,7 +316,7 @@ mod tests {
         // stdin simulé : lancer_hook lit stdin ; on teste la partie réseau à part
         let rep = match tokio::time::timeout(
             Duration::from_millis(500),
-            demander(port, &json!({"commande": "etat"})),
+            demander(port, &json!({"command": "state"})),
         )
         .await
         {

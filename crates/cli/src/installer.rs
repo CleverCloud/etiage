@@ -1,4 +1,4 @@
-//! `etiage installer [--a-blanc]` : pose le binaire et le LaunchAgent, charge
+//! `etiage installer [--dry-run]` : pose le binaire et le LaunchAgent, charge
 //! l'agent, puis affiche les blocs de configuration à ajouter à la main.
 //!
 //! etiage ne modifie pas lui-même les fichiers de configuration des harnais

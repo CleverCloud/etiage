@@ -22,12 +22,12 @@ use rmcp::{Peer, RoleServer};
 
 use super::demon::Demon;
 
-pub const URI_ETAT: &str = "etiage://etat";
+pub const URI_STATE: &str = "etiage://state";
 
 /// Outils exposés aux agents.
 pub struct ServeurMcp {
     demon: Arc<Demon>,
-    /// Clients abonnés à la ressource etiage://etat.
+    /// Clients abonnés à la ressource etiage://state.
     abonnes: Arc<Mutex<Vec<Peer<RoleServer>>>>,
 }
 
@@ -62,10 +62,10 @@ impl ServeurMcp {
         let maintenant = self.demon.maintenant();
         let plus_gros: Vec<&Element> = inv.elements.iter().take(3).collect();
         serde_json::json!({
-            "etat": self.demon.etat(),
-            "plus_gros": plus_gros,
+            "state": self.demon.etat(),
+            "top_items": plus_gros,
             // null tant qu'aucun inventaire n'a jamais été mesuré (pris_a == 0)
-            "age_inventaire_s": (inv.pris_a > 0).then(|| maintenant.saturating_sub(inv.pris_a)),
+            "inventory_age_s": (inv.pris_a > 0).then(|| maintenant.saturating_sub(inv.pris_a)),
         })
     }
 
@@ -74,12 +74,12 @@ impl ServeurMcp {
         let maintenant = self.demon.maintenant();
         let depuis = maintenant.saturating_sub(heures as u64 * 3_600);
         let echantillons = self.demon.historique(depuis);
-        // Au plus 200 points {instant, libres_min} par tranches égales.
+        // Au plus 200 points {instant, min_free} par tranches égales.
         let n = echantillons.len();
         let points: Vec<serde_json::Value> = if n <= 200 {
             echantillons
                 .iter()
-                .map(|e| serde_json::json!({ "instant": e.instant, "libres_min": e.libres }))
+                .map(|e| serde_json::json!({ "instant": e.instant, "min_free": e.libres }))
                 .collect()
         } else {
             let taille = n.div_ceil(200);
@@ -88,11 +88,11 @@ impl ServeurMcp {
                 .map(|tranche| {
                     let min = tranche.iter().map(|e| e.libres).min().unwrap_or(0);
                     let dernier = tranche.last().unwrap();
-                    serde_json::json!({ "instant": dernier.instant, "libres_min": min })
+                    serde_json::json!({ "instant": dernier.instant, "min_free": min })
                 })
                 .collect()
         };
-        serde_json::json!({ "depuis_s": depuis, "points": points })
+        serde_json::json!({ "since_s": depuis, "points": points })
     }
 }
 
@@ -114,28 +114,28 @@ impl ServerHandler for ServeurMcp {
     ) -> Result<ListToolsResult, ErrorData> {
         let vide = schema_objet(serde_json::json!({}), &[]);
         let recuperable = schema_objet(
-            serde_json::json!({ "relancer": { "type": "boolean", "default": false } }),
+            serde_json::json!({ "refresh": { "type": "boolean", "default": false } }),
             &[],
         );
         let historique = schema_objet(
-            serde_json::json!({ "heures": { "type": "integer", "default": 24, "maximum": 720 } }),
+            serde_json::json!({ "hours": { "type": "integer", "default": 24, "maximum": 720 } }),
             &[],
         );
         Ok(ListToolsResult {
             tools: vec![
                 Tool::new(
-                    "disque_etat",
-                    "Niveau d'alerte disque, espace libre, vitesses de remplissage, temps restant avant saturation, et les trois plus gros postes récupérables connus.",
+                    "disk_state",
+                    "Disk alert level, free space, fill rates, time until full, and the largest known recoverable items.",
                     vide,
                 ),
                 Tool::new(
-                    "disque_recuperable",
-                    "Inventaire en lecture seule. Les tailles sont des bornes hautes. etiage ne supprime rien : un élément `sans_obstacle_connu` n'est pas une autorisation de suppression. `relancer: true` déclenche au plus un rafraîchissement par quart d'heure.",
+                    "disk_recoverable",
+                    "Read-only inventory of recoverable space. Sizes are upper bounds. etiage never deletes anything: a `sans_obstacle_connu` item is not permission to delete. `refresh: true` triggers at most one refresh every 15 minutes.",
                     recuperable,
                 ),
                 Tool::new(
-                    "disque_historique",
-                    "Échantillons agrégés de l'historique (au plus 200 points) sur `heures` (défaut 24, max 720).",
+                    "disk_history",
+                    "Aggregated history samples (at most 200 points) over `hours` (default 24, max 720).",
                     historique,
                 ),
             ],
@@ -149,7 +149,7 @@ impl ServerHandler for ServeurMcp {
         request: SubscribeRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<(), ErrorData> {
-        if request.uri == URI_ETAT {
+        if request.uri == URI_STATE {
             self.abonnes.lock().unwrap().push(context.peer.clone());
             Ok(())
         } else {
@@ -175,14 +175,12 @@ impl ServerHandler for ServeurMcp {
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let resultat = match request.name.as_ref() {
-            "disque_etat" => {
-                CallToolResult::success(vec![ContentBlock::json(self.contenu_etat())?])
-            }
-            "disque_recuperable" => {
+            "disk_state" => CallToolResult::success(vec![ContentBlock::json(self.contenu_etat())?]),
+            "disk_recoverable" => {
                 let relancer = request
                     .arguments
                     .as_ref()
-                    .and_then(|a| a.get("relancer"))
+                    .and_then(|a| a.get("refresh"))
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
                 let action = if relancer {
@@ -193,14 +191,14 @@ impl ServerHandler for ServeurMcp {
                 let inv = self.demon.inventaire();
                 CallToolResult::success(vec![ContentBlock::json(serde_json::json!({
                     "action": action,
-                    "inventaire": inv,
+                    "inventory": inv,
                 }))?])
             }
-            "disque_historique" => {
+            "disk_history" => {
                 let heures = request
                     .arguments
                     .as_ref()
-                    .and_then(|a| a.get("heures"))
+                    .and_then(|a| a.get("hours"))
                     .and_then(|v| v.as_u64())
                     .unwrap_or(24) as u32;
                 CallToolResult::success(vec![ContentBlock::json(self.historique_agrege(heures))?])
@@ -215,9 +213,9 @@ impl ServerHandler for ServeurMcp {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
-        let mut ressource = Resource::new(URI_ETAT, "etat");
+        let mut ressource = Resource::new(URI_STATE, "state");
         ressource.description = Some(
-            "État courant du disque surveillé par étiage (niveau, libre, temps restant, plus gros postes).".into(),
+            "Current disk state watched by etiage (level, free space, time until full, largest items).".into(),
         );
         ressource.mime_type = Some("application/json".into());
         Ok(ListResourcesResult {
@@ -231,10 +229,10 @@ impl ServerHandler for ServeurMcp {
         request: ReadResourceRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
-        if request.uri == URI_ETAT {
+        if request.uri == URI_STATE {
             Ok(ReadResourceResult::new(vec![ResourceContents::text(
                 self.contenu_etat().to_string(),
-                URI_ETAT,
+                URI_STATE,
             )])
             .into())
         } else {
@@ -254,7 +252,7 @@ pub async fn servir_mcp(demon: Arc<Demon>, port: u16) -> anyhow::Result<()> {
         abonnes: Arc::new(Mutex::new(Vec::new())),
     };
 
-    // Notifications de la ressource etiage://etat aux clients abonnés.
+    // Notifications de la ressource etiage://state aux clients abonnés.
     let mut rx = demon.abonne_evenements();
     let abonnes = serveur.abonnes.clone();
     tokio::spawn(async move {
@@ -262,7 +260,7 @@ pub async fn servir_mcp(demon: Arc<Demon>, port: u16) -> anyhow::Result<()> {
             if matches!(ev, Evenement::Montee { .. } | Evenement::Descente { .. }) {
                 let notification = ServerNotification::ResourceUpdatedNotification(
                     ResourceUpdatedNotification::new(ResourceUpdatedNotificationParam::new(
-                        URI_ETAT,
+                        URI_STATE,
                     )),
                 );
                 let tous: Vec<Peer<RoleServer>> = abonnes.lock().unwrap().clone();

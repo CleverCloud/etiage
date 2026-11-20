@@ -134,16 +134,13 @@ async fn les_trois_outils_sont_listes() {
     let tools = client.list_tools(None).await.unwrap();
     let mut noms: Vec<&str> = tools.tools.iter().map(|t| t.name.as_ref()).collect();
     noms.sort();
-    assert_eq!(
-        noms,
-        vec!["disque_etat", "disque_historique", "disque_recuperable"]
-    );
+    assert_eq!(noms, vec!["disk_history", "disk_recoverable", "disk_state"]);
     handle.abort();
     std::fs::remove_dir_all(&d).ok();
 }
 
 #[tokio::test]
-async fn disque_etat_rend_le_niveau_et_les_plus_gros_postes() {
+async fn disk_state_rend_le_niveau_et_les_plus_gros_postes() {
     let d = tmp();
     let port = port_libre();
     let (demon, _h) = demon_sur(&d, 290, port);
@@ -152,12 +149,12 @@ async fn disque_etat_rend_le_niveau_et_les_plus_gros_postes() {
     demon.tour().await; // un premier échantillon établit le niveau
     let client = client(port).await;
     let r = client
-        .call_tool(appel_outil("disque_etat", serde_json::json!({})))
+        .call_tool(appel_outil("disk_state", serde_json::json!({})))
         .await
         .unwrap();
     let v = texte_json(&r);
-    assert_eq!(v["etat"]["niveau"], "attention");
-    assert!(v["plus_gros"].as_array().unwrap().len() <= 3);
+    assert_eq!(v["state"]["niveau"], "attention");
+    assert!(v["top_items"].as_array().unwrap().len() <= 3);
     handle.abort();
     std::fs::remove_dir_all(&d).ok();
 }
@@ -172,12 +169,12 @@ async fn l_age_inventaire_est_null_tant_quaucun_inventaire_n_a_ete_fait() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let client = client(port).await;
     let r = client
-        .call_tool(appel_outil("disque_etat", serde_json::json!({})))
+        .call_tool(appel_outil("disk_state", serde_json::json!({})))
         .await
         .unwrap();
     let v = texte_json(&r);
     // pris_a == 0 : l'âge serait un nombre absurde, il doit être null
-    assert!(v["age_inventaire_s"].is_null());
+    assert!(v["inventory_age_s"].is_null());
     handle.abort();
     std::fs::remove_dir_all(&d).ok();
 }
@@ -198,17 +195,17 @@ async fn l_age_inventaire_est_un_nombre_apres_un_inventaire() {
     *h.t.lock().unwrap() += 60; // 60 s plus tard
     let client = client(port).await;
     let r = client
-        .call_tool(appel_outil("disque_etat", serde_json::json!({})))
+        .call_tool(appel_outil("disk_state", serde_json::json!({})))
         .await
         .unwrap();
     let v = texte_json(&r);
-    assert_eq!(v["age_inventaire_s"], 60);
+    assert_eq!(v["inventory_age_s"], 60);
     handle.abort();
     std::fs::remove_dir_all(&d).ok();
 }
 
 #[tokio::test]
-async fn relancer_ne_declenche_qu_un_rafraichissement_par_quart_d_heure() {
+async fn refresh_ne_declenche_qu_un_rafraichissement_par_quart_d_heure() {
     let d = tmp();
     let port = port_libre();
     let (demon, h) = demon_sur(&d, 400, port);
@@ -217,8 +214,8 @@ async fn relancer_ne_declenche_qu_un_rafraichissement_par_quart_d_heure() {
     let client = client(port).await;
     let r1 = client
         .call_tool(appel_outil(
-            "disque_recuperable",
-            serde_json::json!({"relancer": true}),
+            "disk_recoverable",
+            serde_json::json!({"refresh": true}),
         ))
         .await
         .unwrap();
@@ -233,8 +230,8 @@ async fn relancer_ne_declenche_qu_un_rafraichissement_par_quart_d_heure() {
     *h.t.lock().unwrap() += 60; // 60 s plus tard
     let r2 = client
         .call_tool(appel_outil(
-            "disque_recuperable",
-            serde_json::json!({"relancer": true}),
+            "disk_recoverable",
+            serde_json::json!({"refresh": true}),
         ))
         .await
         .unwrap();
@@ -266,8 +263,8 @@ async fn l_historique_est_borne_a_200_points() {
     let client = client(port).await;
     let r = client
         .call_tool(appel_outil(
-            "disque_historique",
-            serde_json::json!({"heures": 24}),
+            "disk_history",
+            serde_json::json!({"hours": 24}),
         ))
         .await
         .unwrap();
@@ -290,12 +287,12 @@ async fn la_ressource_etat_est_lisible() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let client = client(port).await;
     let r = client
-        .call_tool(appel_outil("disque_etat", serde_json::json!({})))
+        .call_tool(appel_outil("disk_state", serde_json::json!({})))
         .await
         .unwrap();
-    let niveau_outil = texte_json(&r)["etat"]["niveau"].clone();
+    let niveau_outil = texte_json(&r)["state"]["niveau"].clone();
     let res = client
-        .read_resource(ReadResourceRequestParams::new("etiage://etat"))
+        .read_resource(ReadResourceRequestParams::new("etiage://state"))
         .await
         .unwrap();
     let texte = match &res.contents[0] {
@@ -303,7 +300,7 @@ async fn la_ressource_etat_est_lisible() {
         _ => panic!("contenu texte attendu"),
     };
     let v: serde_json::Value = serde_json::from_str(&texte).unwrap();
-    assert_eq!(v["etat"]["niveau"], niveau_outil);
+    assert_eq!(v["state"]["niveau"], niveau_outil);
     handle.abort();
     std::fs::remove_dir_all(&d).ok();
 }

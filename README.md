@@ -14,7 +14,7 @@ Spec : `docs/2026-11-17-cahier-des-charges.md`. Plan de construction :
 ```sh
 cargo build --release -p etiage
 ./target/release/etiage installer          # pose ~/.local/bin/etiage + le LaunchAgent
-./target/release/etiage installer --a-blanc # affiche sans rien toucher
+./target/release/etiage installer --dry-run # print without touching anything
 ```
 
 Le binaire est copié dans `~/.local/bin/etiage` ; le LaunchAgent
@@ -28,11 +28,11 @@ le garde en vie. Données (historique, config) dans
 |---|---|
 | `etiage daemon` | lance le démon (launchd le relance) |
 | `etiage status [--json]` | état courant ; codes de sortie 0 `ok`, 1 `attention`, 2 `alerte`, 3 `critique`, 4 démon injoignable |
-| `etiage inventaire [--forcer] [--json]` | ce qui est récupérable, en lecture seule |
-| `etiage historique [--depuis 7j] [--json]` | échantillons agrégés |
-| `etiage acquitter --pendant 4h` | fait taire les rappels du niveau courant |
+| `etiage inventory [--force] [--json]` | ce qui est récupérable, en lecture seule |
+| `etiage history [--since 7d] [--json]` | échantillons agrégés |
+| `etiage acknowledge --for 4h` | fait taire les rappels du niveau courant |
 | `etiage hook claude-code` | sortie pour un hook de harnais (ne bloque jamais, sort 0) |
-| `etiage installer [--a-blanc]` | pose le binaire et le LaunchAgent, affiche les blocs de config |
+| `etiage installer [--dry-run]` | pose le binaire et le LaunchAgent, affiche les blocs de config |
 
 ## Niveaux
 
@@ -84,8 +84,8 @@ fichier partiel valide :
 - **Humain** : notification macOS à chaque montée de niveau et à chaque
   rappel (niveau, espace libre, temps restant, plus gros poste).
 - **Agents, par MCP** : serveur streamable HTTP sur `http://127.0.0.1:47113/mcp`
-  avec les outils `disque_etat`, `disque_recuperable`, `disque_historique`
-  et la ressource `etiage://etat` (avec notification de changement).
+  avec les outils `disk_state`, `disk_recoverable`, `disk_history`
+  et la ressource `etiage://state` (avec notification de changement).
 - **Agents, par hook** : `etiage hook claude-code` ne parle qu'au début de
   session et à chaque changement de niveau ; il ne bloque jamais rien.
 
@@ -104,8 +104,8 @@ crates/sondes   accès système macOS : statfs, processus, notifications,
                 historique JSONL, parcours de disque en lecture seule
 crates/serveur  le démon : boucle de mesure, protocole CLI sur
                 127.0.0.1:47114, serveur MCP rmcp sur 47113
-crates/cli      le binaire `etiage` : daemon, status, inventaire,
-                historique, acquitter, hook, installer
+crates/cli      le binaire `etiage` : daemon, status, inventory,
+                history, acknowledge, hook, installer
 ```
 
 ## Développement

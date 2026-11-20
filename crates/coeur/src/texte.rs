@@ -13,13 +13,13 @@ pub fn formater_duree(s: u64) -> String {
     }
 }
 
-/// Lit une durée en argument : « 4h » → 14 400, « 30min » → 1 800, « 2j » → 172 800.
+/// Lit une durée en argument : « 4h » → 14 400, « 30min » → 1 800, « 2d » → 172 800.
 pub fn parser_duree(s: &str) -> Option<u64> {
     let (corps, mult) = s
         .strip_suffix("min")
         .map(|c| (c, 60))
         .or_else(|| s.strip_suffix('h').map(|c| (c, 3_600)))
-        .or_else(|| s.strip_suffix('j').map(|c| (c, 86_400)))?;
+        .or_else(|| s.strip_suffix('d').map(|c| (c, 86_400)))?;
     corps.parse::<u64>().ok().map(|n| n * mult)
 }
 

@@ -269,15 +269,15 @@ async fn le_protocole_etat_repond_en_json() {
         .await
         .unwrap();
     stream
-        .write_all(b"{\"commande\":\"etat\"}\n")
+        .write_all(b"{\"command\":\"state\"}\n")
         .await
         .unwrap();
     let mut buf = Vec::new();
     stream.read_to_end(&mut buf).await.unwrap();
     let rep: serde_json::Value = serde_json::from_slice(&buf).unwrap();
-    assert!(rep.get("etat").is_some());
-    assert_eq!(rep["etat"]["niveau"], "ok");
-    assert!(rep.get("plus_gros").is_some());
+    assert!(rep.get("state").is_some());
+    assert_eq!(rep["state"]["niveau"], "ok");
+    assert!(rep.get("top_items").is_some());
     handle.abort();
     std::fs::remove_dir_all(&b.dossier).ok();
 }
@@ -299,7 +299,7 @@ async fn l_etat_repond_en_moins_de_50_ms_pendant_un_inventaire() {
         .await
         .unwrap();
     stream
-        .write_all(b"{\"commande\":\"etat\"}\n")
+        .write_all(b"{\"command\":\"state\"}\n")
         .await
         .unwrap();
     let mut buf = Vec::new();

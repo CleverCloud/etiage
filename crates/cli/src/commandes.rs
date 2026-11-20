@@ -107,7 +107,7 @@ fn texte_obstacle(o: &Obstacle) -> String {
 /// Analyse la réponse `etat` du protocole.
 pub fn analyser_etat(rep: &str) -> Option<(Option<Etat>, Vec<Element>)> {
     let v: Value = serde_json::from_str(rep).ok()?;
-    let etat = v.get("etat").and_then(|e| {
+    let etat = v.get("state").and_then(|e| {
         if e.is_null() {
             None
         } else {
@@ -115,14 +115,14 @@ pub fn analyser_etat(rep: &str) -> Option<(Option<Etat>, Vec<Element>)> {
         }
     });
     let plus_gros = v
-        .get("plus_gros")
+        .get("top_items")
         .and_then(|p| serde_json::from_value(p.clone()).ok())
         .unwrap_or_default();
     Some((etat, plus_gros))
 }
 
 pub async fn status(port: u16, json_: bool) -> ExitCode {
-    match demander(port, &json!({"commande": "etat"})).await {
+    match demander(port, &json!({"command": "state"})).await {
         Ok(rep) => {
             let (etat, _) = analyser_etat(&rep).unwrap_or((None, vec![]));
             if json_ {
@@ -134,14 +134,14 @@ pub async fn status(port: u16, json_: bool) -> ExitCode {
             ExitCode::from(code_pour_niveau(etat.map(|e| e.niveau)))
         }
         Err(_) => {
-            eprintln!("etiage : le démon ne répond pas sur le port {port}");
+            eprintln!("etiage: daemon not responding on port {port}");
             ExitCode::from(4)
         }
     }
 }
 
 pub async fn inventaire(port: u16, forcer: bool, json_: bool, maintenant: u64) -> ExitCode {
-    match demander(port, &json!({"commande": "inventaire", "forcer": forcer})).await {
+    match demander(port, &json!({"command": "inventory", "force": forcer})).await {
         Ok(rep) => {
             if json_ {
                 println!(
@@ -154,19 +154,19 @@ pub async fn inventaire(port: u16, forcer: bool, json_: bool, maintenant: u64) -
             } else {
                 let v: Value = serde_json::from_str(&rep).unwrap_or(Value::Null);
                 let inv: etiage_coeur::Inventaire =
-                    serde_json::from_value(v.get("inventaire").cloned().unwrap_or(Value::Null))
+                    serde_json::from_value(v.get("inventory").cloned().unwrap_or(Value::Null))
                         .unwrap_or_default();
                 for el in &inv.elements {
                     println!("{}", ligne_inventaire(el, maintenant));
                 }
                 if inv.partiel {
-                    eprintln!("etiage : inventaire partiel (dernier parcours incomplet)");
+                    eprintln!("etiage: partial inventory (last scan incomplete)");
                 }
             }
             ExitCode::from(0)
         }
         Err(_) => {
-            eprintln!("etiage : le démon ne répond pas sur le port {port}");
+            eprintln!("etiage: daemon not responding on port {port}");
             ExitCode::from(4)
         }
     }
@@ -177,19 +177,14 @@ pub async fn historique(port: u16, depuis: Option<&str>, json_: bool, maintenant
         Some(s) => match parser_duree(s) {
             Some(d) => d,
             None => {
-                eprintln!("etiage : durée illisible « {s} » (ex. 30min, 4h, 2j)");
+                eprintln!("etiage: unreadable duration \"{s}\" (ex. 30min, 4h, 2d)");
                 return ExitCode::from(2);
             }
         },
         None => 24 * 3_600,
     };
     let depuis_s = maintenant.saturating_sub(duree);
-    match demander(
-        port,
-        &json!({"commande": "historique", "depuis_s": depuis_s}),
-    )
-    .await
-    {
+    match demander(port, &json!({"command": "history", "since_s": depuis_s})).await {
         Ok(rep) => {
             if json_ {
                 println!(
@@ -202,7 +197,7 @@ pub async fn historique(port: u16, depuis: Option<&str>, json_: bool, maintenant
             } else {
                 let v: Value = serde_json::from_str(&rep).unwrap_or(Value::Null);
                 let echantillons: Vec<Echantillon> =
-                    serde_json::from_value(v.get("echantillons").cloned().unwrap_or(Value::Null))
+                    serde_json::from_value(v.get("samples").cloned().unwrap_or(Value::Null))
                         .unwrap_or_default();
                 for e in &echantillons {
                     println!("{}  {} Gio  rustc={}", e.instant, e.libres / GIO, e.rustc);
@@ -211,7 +206,7 @@ pub async fn historique(port: u16, depuis: Option<&str>, json_: bool, maintenant
             ExitCode::from(0)
         }
         Err(_) => {
-            eprintln!("etiage : le démon ne répond pas sur le port {port}");
+            eprintln!("etiage: daemon not responding on port {port}");
             ExitCode::from(4)
         }
     }
@@ -219,21 +214,21 @@ pub async fn historique(port: u16, depuis: Option<&str>, json_: bool, maintenant
 
 pub async fn acquitter(port: u16, pendant: &str, maintenant: u64) -> ExitCode {
     let Some(duree) = parser_duree(pendant) else {
-        eprintln!("etiage : durée illisible « {pendant} » (ex. 30min, 4h, 2j)");
+        eprintln!("etiage: unreadable duration \"{pendant}\" (ex. 30min, 4h, 2d)");
         return ExitCode::from(2);
     };
-    match demander(port, &json!({"commande": "acquitter", "pendant_s": duree})).await {
+    match demander(port, &json!({"command": "acknowledge", "for_s": duree})).await {
         Ok(rep) => {
             let v: Value = serde_json::from_str(&rep).unwrap_or(Value::Null);
             let jusqu_a = v
-                .get("jusqu_a")
+                .get("until")
                 .and_then(|j| j.as_u64())
                 .unwrap_or(maintenant + duree);
-            println!("rappels acquittés jusqu'à {jusqu_a}");
+            println!("reminders snoozed until {jusqu_a}");
             ExitCode::from(0)
         }
         Err(_) => {
-            eprintln!("etiage : le démon ne répond pas sur le port {port}");
+            eprintln!("etiage: daemon not responding on port {port}");
             ExitCode::from(4)
         }
     }
@@ -266,7 +261,7 @@ mod tests {
 
     fn etat_json(niveau: &str, libres_gio: u64) -> String {
         format!(
-            "{{\"etat\": {{\"niveau\": \"{niveau}\", \"depuis\": 0, \"libres\": {}, \"total\": {}, \"debit_court\": null, \"debit_long\": null, \"restant_s\": null, \"en_vague\": false, \"rustc\": 0}}, \"plus_gros\": []}}",
+            "{{\"state\": {{\"niveau\": \"{niveau}\", \"depuis\": 0, \"libres\": {}, \"total\": {}, \"debit_court\": null, \"debit_long\": null, \"restant_s\": null, \"en_vague\": false, \"rustc\": 0}}, \"top_items\": []}}",
             libres_gio * GIO,
             1_862 * GIO
         )
@@ -297,7 +292,7 @@ mod tests {
     #[tokio::test]
     async fn status_json_se_deserialise_avec_niveau() {
         let port = serveur_double(etat_json("attention", 290)).await;
-        let rep = demander(port, &json!({"commande": "etat"})).await.unwrap();
+        let rep = demander(port, &json!({"command": "state"})).await.unwrap();
         let (etat, plus_gros) = analyser_etat(&rep).unwrap();
         assert_eq!(etat.unwrap().niveau, Niveau::Attention);
         assert!(plus_gros.is_empty());
@@ -314,7 +309,7 @@ mod tests {
     fn les_durees_en_argument_sont_comprises() {
         assert_eq!(parser_duree("4h"), Some(14_400));
         assert_eq!(parser_duree("30min"), Some(1_800));
-        assert_eq!(parser_duree("2j"), Some(172_800));
+        assert_eq!(parser_duree("2d"), Some(172_800));
         assert_eq!(parser_duree("bof"), None);
     }
 

@@ -14,7 +14,7 @@ use etiage_sondes::{DisqueStatfs, HorlogeSysteme, NotifieurMac, ProcessusMac};
 #[command(
     name = "etiage",
     version,
-    about = "Surveille l'espace disque d'un poste macOS et alerte"
+    about = "Watch disk space on a macOS machine and alert"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -23,43 +23,46 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum SousCommande {
-    /// Lance le démon (launchd le garde en vie).
+    /// Run the daemon (launchd keeps it alive).
     Daemon,
-    /// État courant. Codes de sortie : 0 ok, 1 attention, 2 alerte, 3 critique,
-    /// 4 démon injoignable.
+    /// Current state. Exit codes: 0 ok, 1 attention, 2 alerte, 3 critique,
+    /// 4 daemon unreachable.
     Status {
         #[arg(long)]
         json: bool,
     },
-    /// Inventaire en lecture seule de ce qui est récupérable.
+    /// Read-only inventory of what is recoverable.
+    #[command(name = "inventory")]
     Inventaire {
-        #[arg(long)]
+        #[arg(long = "force")]
         forcer: bool,
         #[arg(long)]
         json: bool,
     },
-    /// Historique des échantillons.
+    /// Sample history.
+    #[command(name = "history")]
     Historique {
-        #[arg(long)]
+        #[arg(long = "since")]
         depuis: Option<String>,
         #[arg(long)]
         json: bool,
     },
-    /// Fait taire les rappels du niveau courant (ex. --pendant 4h).
+    /// Silence reminders for the current level (ex. --for 4h).
+    #[command(name = "acknowledge")]
     Acquitter {
-        #[arg(long)]
+        #[arg(long = "for")]
         pendant: String,
     },
-    /// Sortie pour un hook de harnais d'agent (ne bloque jamais, sort 0).
+    /// Output for an agent-harness hook (never blocks, always exits 0).
     Hook {
-        /// Harnais cible : `claude-code`.
+        /// Target harness: `claude-code`.
         harnais: String,
     },
-    /// Pose le binaire dans ~/.local/bin et le LaunchAgent, puis affiche les
-    /// blocs de configuration à ajouter à la main.
+    /// Install the binary into ~/.local/bin and the LaunchAgent, then print
+    /// the config blocks to add by hand.
     Installer {
-        /// Affiche ce qui serait fait sans rien toucher.
-        #[arg(long)]
+        /// Print what would be done without touching anything.
+        #[arg(long = "dry-run")]
         a_blanc: bool,
     },
 }
@@ -77,7 +80,7 @@ async fn main() -> ExitCode {
     let config = match Config::charger(&dossier) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("etiage : configuration illisible : {e}");
+            eprintln!("etiage: unreadable configuration: {e}");
             return ExitCode::from(2);
         }
     };
@@ -106,7 +109,7 @@ async fn main() -> ExitCode {
                 }
                 ExitCode::from(0) // un hook ne fait jamais échouer une session
             } else {
-                eprintln!("etiage : harnais inconnu « {harnais} » (attendu : claude-code)");
+                eprintln!("etiage: unknown harness \"{harnais}\" (expected: claude-code)");
                 ExitCode::from(2)
             }
         }
@@ -122,7 +125,7 @@ async fn main() -> ExitCode {
                     ExitCode::from(0)
                 }
                 Err(e) => {
-                    eprintln!("etiage : installation échouée : {e}");
+                    eprintln!("etiage: install failed: {e}");
                     ExitCode::from(1)
                 }
             }
@@ -134,7 +137,7 @@ async fn main() -> ExitCode {
 /// le port de commande : message sur stderr, code 1.
 async fn daemon(config: Config, dossier: std::path::PathBuf) -> ExitCode {
     if let Err(e) = std::fs::create_dir_all(&dossier) {
-        eprintln!("etiage : dossier de données illisible : {e}");
+        eprintln!("etiage: data directory unreadable: {e}");
         return ExitCode::from(2);
     }
     let sondes = Sondes {
