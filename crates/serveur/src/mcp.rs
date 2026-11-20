@@ -273,7 +273,11 @@ pub async fn servir_mcp(demon: Arc<Demon>, port: u16) -> anyhow::Result<()> {
 
     let config = StreamableHttpServerConfig::default()
         .with_json_response(true)
-        .with_sse_keep_alive(None);
+        .with_sse_keep_alive(None)
+        // Hôte épinglé avec son port (anti DNS-rebinding) et tout en-tête
+        // Origin refusé : seuls les clients MCP locaux (sans Origin) passent.
+        .with_allowed_hosts([format!("127.0.0.1:{port}"), format!("localhost:{port}")])
+        .enforce_origin_validation();
     let service: StreamableHttpService<ServeurMcp, LocalSessionManager> =
         StreamableHttpService::new(move || Ok(serveur.clone()), Default::default(), config);
     let router = axum::Router::new().nest_service("/mcp", service);
