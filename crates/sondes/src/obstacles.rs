@@ -155,7 +155,9 @@ pub fn etat_vcs(projet: &Path) -> EtatVcs {
                 "log",
                 "--no-graph",
                 "-r",
-                "remote_bookmarks()..@",
+                // `@` est le commit de copie de travail. Vide, il n'est jamais
+                // poussé : le compter ferait de tout dépôt propre un dépôt sale.
+                "remote_bookmarks()..@ ~ (empty() & @)",
                 "-T",
                 "commit_id ++ \"\\n\"",
             ],
@@ -394,6 +396,98 @@ mod tests {
             .unwrap();
         git(&p, &["remote", "add", "origin", remote.to_str().unwrap()]);
         git(&p, &["push", "-q", "origin", "HEAD"]);
+        assert_eq!(etat_vcs(&p), EtatVcs::Propre);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    fn jj(p: &Path, args: &[&str]) -> String {
+        let out = Command::new("jj")
+            .current_dir(p)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "jj {:?} a échoué : {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// jj colocalisé (jj 0.48) laisse git HEAD sur le parent, pas sur le
+    /// commit de copie de travail vide. Un dépôt poussé et propre reste
+    /// donc propre ; un fichier modifié compte comme non commité, pas
+    /// comme commit non poussé.
+    #[test]
+    fn un_depot_jj_colocalise_propre_n_est_pas_non_pousse() {
+        let d = tmp();
+        let p = d.join("p");
+        let remote = d.join("remote.git");
+        std::fs::create_dir_all(&p).unwrap();
+        git(&p, &["init", "-q"]);
+        std::fs::write(p.join("a.txt"), "a").unwrap();
+        git(&p, &["add", "."]);
+        git(&p, &["commit", "-q", "-m", "c1"]);
+        Command::new("git")
+            .arg("init")
+            .arg("-q")
+            .arg("--bare")
+            .arg(&remote)
+            .output()
+            .unwrap();
+        git(&p, &["remote", "add", "origin", remote.to_str().unwrap()]);
+        git(&p, &["push", "-q", "origin", "HEAD"]);
+        let jj = Command::new("jj")
+            .current_dir(&p)
+            .args(["git", "init", "--colocate"])
+            .output()
+            .unwrap();
+        assert!(
+            jj.status.success(),
+            "jj git init --colocate : {}",
+            String::from_utf8_lossy(&jj.stderr)
+        );
+        assert_eq!(etat_vcs(&p), EtatVcs::Propre);
+        std::fs::write(p.join("a.txt"), "modifié").unwrap();
+        assert_eq!(
+            etat_vcs(&p),
+            EtatVcs::Sale {
+                non_commites: 1,
+                non_pousses: 0
+            }
+        );
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// Sans `.git` à la racine, l'état vient de jj. Le commit de copie
+    /// de travail vide ne doit pas compter une fois le vrai travail poussé.
+    #[test]
+    fn un_depot_jj_sans_git_pousse_et_propre_est_propre() {
+        let d = tmp();
+        let p = d.join("p");
+        let remote = d.join("remote.git");
+        std::fs::create_dir_all(&p).unwrap();
+        jj(&p, &["git", "init", "--no-colocate"]);
+        assert!(
+            !p.join(".git").exists(),
+            "le dépôt ne doit pas être colocalisé"
+        );
+        std::fs::write(p.join("a.txt"), "a").unwrap();
+        jj(&p, &["commit", "-m", "c1"]);
+        Command::new("git")
+            .arg("init")
+            .arg("-q")
+            .arg("--bare")
+            .arg(&remote)
+            .output()
+            .unwrap();
+        jj(
+            &p,
+            &["git", "remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        jj(&p, &["bookmark", "create", "main", "-r", "@-"]);
+        jj(&p, &["git", "push", "--bookmark", "main"]);
         assert_eq!(etat_vcs(&p), EtatVcs::Propre);
         std::fs::remove_dir_all(&d).ok();
     }

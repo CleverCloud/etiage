@@ -1,0 +1,17 @@
+# Journal
+
+## 0.1.0 — 2026-12-07
+
+Première version livrable du cahier des charges v1.
+
+- Un `rustc` déjà au-dessus du seuil ne déclenche plus de parcours complet,
+  y compris au démarrage du démon. Si une vague commence pendant un
+  parcours complet, celui-ci s'arrête. Un rafraîchissement continue.
+- Une mesure coupée par la charge ou par cette annulation garde l'index
+  et les tailles déjà connues. Une racine absente ou illisible ne fait
+  plus disparaître les répertoires qu'on y avait trouvés.
+- Un client MCP qui se désabonne, dont le transport se ferme, ou qui
+  annule `subscriptions/listen` (protocole 2026-07-28) ne reçoit plus
+  `resources/updated`.
+- Un dépôt jj sans `.git` à la racine, poussé et propre, n'est plus
+  classé « non poussé » à cause du commit de copie de travail vide.

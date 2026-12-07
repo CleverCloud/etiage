@@ -12,10 +12,10 @@ use rmcp::model::{
     ErrorData, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
     ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
     ResourceContents, ResourceUpdatedNotification, ResourceUpdatedNotificationParam,
-    ServerCapabilities, ServerConfig, ServerNotification, SubscribeRequestParams, Tool,
-    UnsubscribeRequestParams,
+    ServerCapabilities, ServerConfig, ServerNotification, SubscribeRequestParams,
+    SubscriptionFilter, Tool, UnsubscribeRequestParams,
 };
-use rmcp::service::RequestContext;
+use rmcp::service::{RequestContext, SubscriptionContext};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{Peer, RoleServer};
@@ -25,10 +25,31 @@ use super::demon::Demon;
 pub const URI_STATE: &str = "etiage://state";
 
 /// Outils exposés aux agents.
+/// Un client abonné via `resources/subscribe` (protocole d'avant 2026-07-28).
+/// La clé est l'adresse de l'Arc d'initialisation : toutes les requêtes
+/// d'une même session la partagent, `Peer` n'est pas `Eq`.
+struct Abonne {
+    cle: usize,
+    peer: Peer<RoleServer>,
+}
+
+impl Clone for Abonne {
+    fn clone(&self) -> Self {
+        Self {
+            cle: self.cle,
+            peer: self.peer.clone(),
+        }
+    }
+}
+
+fn cle_session(peer: &Peer<RoleServer>) -> Option<usize> {
+    peer.peer_info().map(|info| Arc::as_ptr(&info) as usize)
+}
+
 pub struct ServeurMcp {
     demon: Arc<Demon>,
-    /// Clients abonnés à la ressource etiage://state.
-    abonnes: Arc<Mutex<Vec<Peer<RoleServer>>>>,
+    /// Clients abonnés à la ressource etiage://state (protocole ancien).
+    abonnes: Arc<Mutex<Vec<Abonne>>>,
 }
 
 impl Clone for ServeurMcp {
@@ -107,6 +128,53 @@ impl ServerHandler for ServeurMcp {
         )
     }
 
+    fn accepted_subscription_filter(
+        &self,
+        requested: &SubscriptionFilter,
+    ) -> Option<SubscriptionFilter> {
+        // Seule etiage://state est poussée. `None` laisserait
+        // `subscriptions/listen` sans méthode pour le protocole 2026-07-28.
+        let mut accepted = requested.supported_by(&self.get_info().capabilities);
+        if let Some(uris) = accepted.resource_subscriptions.as_mut() {
+            uris.retain(|uri| uri == URI_STATE);
+        }
+        if accepted
+            .resource_subscriptions
+            .as_ref()
+            .is_some_and(|uris| uris.is_empty())
+        {
+            accepted.resource_subscriptions = None;
+        }
+        accepted
+            .resource_subscriptions
+            .is_some()
+            .then_some(accepted)
+    }
+
+    async fn listen(&self, context: SubscriptionContext) -> Result<(), ErrorData> {
+        // L'accusé est déjà parti. On s'abonne au canal avant le premier
+        // await : le client ne reprend la main qu'après, le premier
+        // événement ne se perd pas.
+        let mut rx = self.demon.abonne_evenements();
+        loop {
+            tokio::select! {
+                _ = context.cancelled() => return Ok(()),
+                ev = rx.recv() => {
+                    match ev {
+                        Ok(Evenement::Montee { .. } | Evenement::Descente { .. }) => {
+                            if context.sink().notify_resource_updated(URI_STATE).await.is_err() {
+                                return Ok(());
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return Ok(()),
+                    }
+                }
+            }
+        }
+    }
+
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
@@ -150,7 +218,15 @@ impl ServerHandler for ServeurMcp {
         context: RequestContext<RoleServer>,
     ) -> Result<(), ErrorData> {
         if request.uri == URI_STATE {
-            self.abonnes.lock().unwrap().push(context.peer.clone());
+            if let Some(cle) = cle_session(&context.peer) {
+                let mut abonnes = self.abonnes.lock().unwrap();
+                if !abonnes.iter().any(|a| a.cle == cle) {
+                    abonnes.push(Abonne {
+                        cle,
+                        peer: context.peer.clone(),
+                    });
+                }
+            }
             Ok(())
         } else {
             Err(ErrorData::resource_not_found(
@@ -163,9 +239,18 @@ impl ServerHandler for ServeurMcp {
     #[allow(deprecated)]
     async fn unsubscribe(
         &self,
-        _request: UnsubscribeRequestParams,
-        _context: RequestContext<RoleServer>,
+        request: UnsubscribeRequestParams,
+        context: RequestContext<RoleServer>,
     ) -> Result<(), ErrorData> {
+        if request.uri != URI_STATE {
+            return Err(ErrorData::resource_not_found(
+                format!("ressource inconnue : {}", request.uri),
+                None,
+            ));
+        }
+        if let Some(cle) = cle_session(&context.peer) {
+            self.abonnes.lock().unwrap().retain(|a| a.cle != cle);
+        }
         Ok(())
     }
 
@@ -263,9 +348,24 @@ pub async fn servir_mcp(demon: Arc<Demon>, port: u16) -> anyhow::Result<()> {
                         URI_STATE,
                     )),
                 );
-                let tous: Vec<Peer<RoleServer>> = abonnes.lock().unwrap().clone();
-                for peer in tous {
-                    let _ = peer.send_notification(notification.clone()).await;
+                let tous: Vec<Abonne> = {
+                    let mut gardes = abonnes.lock().unwrap();
+                    gardes.retain(|a| !a.peer.is_transport_closed());
+                    gardes.clone()
+                };
+                let mut morts = Vec::new();
+                for abonne in tous {
+                    if abonne
+                        .peer
+                        .send_notification(notification.clone())
+                        .await
+                        .is_err()
+                    {
+                        morts.push(abonne.cle);
+                    }
+                }
+                if !morts.is_empty() {
+                    abonnes.lock().unwrap().retain(|a| !morts.contains(&a.cle));
                 }
             }
         }

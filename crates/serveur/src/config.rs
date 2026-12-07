@@ -16,6 +16,9 @@ pub struct Config {
     pub port_mcp: u16,
     pub port_cli: u16,
     pub charge_max: f64,
+    /// Pause entre deux répertoires quand la charge dépasse `charge_max`.
+    /// 30 s en production ; un test la met à 0 pour couper sans attendre.
+    pub pause_charge_s: u64,
     pub domicile: PathBuf,
 }
 
@@ -32,6 +35,7 @@ impl Default for Config {
             port_mcp: 47_113,
             port_cli: 47_114,
             charge_max: 60.0,
+            pause_charge_s: 30,
             domicile: home,
         }
     }
@@ -45,5 +49,18 @@ impl Config {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
             Err(e) => Err(e.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn un_fichier_partiel_garde_la_pause_de_charge() {
+        let c: Config = serde_json::from_str(r#"{"charge_max": 10.0}"#).unwrap();
+        assert_eq!(c.pause_charge_s, 30);
+        assert_eq!(c.charge_max, 10.0);
+        assert_eq!(c.periode_s, Config::default().periode_s);
     }
 }

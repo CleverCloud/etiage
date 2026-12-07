@@ -9,9 +9,9 @@ use std::time::Duration;
 use etiage_coeur::{Echantillon, GIO};
 use etiage_serveur::{Config, Demon, Sondes, servir_mcp};
 use etiage_sondes::{Historique, Horloge, Mesure, Notifieur, SondeDisque, SondeProcessus};
-use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ReadResourceRequestParams};
 use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::{ClientLifecycleMode, ClientServiceExt, ServiceExt};
 
 static COMPTEUR: AtomicU32 = AtomicU32::new(0);
 
@@ -301,6 +301,196 @@ async fn la_ressource_etat_est_lisible() {
     };
     let v: serde_json::Value = serde_json::from_str(&texte).unwrap();
     assert_eq!(v["state"]["niveau"], niveau_outil);
+    handle.abort();
+    std::fs::remove_dir_all(&d).ok();
+}
+
+/// Un client du protocole avec `resources/subscribe` qui se désabonne
+/// ne doit plus recevoir `resources/updated`.
+#[tokio::test]
+async fn un_client_desabonne_ne_recoit_plus_les_mises_a_jour() {
+    let d = tmp();
+    let port = port_libre();
+    std::fs::create_dir_all(d.join("racines")).unwrap();
+    let disque = Arc::new(DisqueDouble {
+        courant: Mutex::new(Mesure {
+            libres: 400 * GIO,
+            total: 1_862 * GIO,
+        }),
+    });
+    let horloge = Arc::new(HorlogeDouble {
+        t: Mutex::new(1_800_000_000),
+    });
+    let demon = Arc::new(Demon::new(
+        Config {
+            racines: vec![d.join("racines")],
+            domicile: d.clone(),
+            volume: PathBuf::from("/System/Volumes/Data"),
+            port_cli: port_libre(),
+            port_mcp: port,
+            ..Default::default()
+        },
+        Sondes {
+            disque: disque.clone(),
+            processus: Arc::new(ProcessusDouble { rustc: 0 }),
+            horloge: horloge.clone(),
+            notifieur: Arc::new(NotifDouble),
+        },
+        d.clone(),
+    ));
+    let handle = tokio::spawn(servir_mcp(demon.clone(), port));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let compteur = Arc::new(AtomicU32::new(0));
+    let transport = StreamableHttpClientTransport::from_uri(format!("http://127.0.0.1:{port}/mcp"));
+    let client = CompteurMaj {
+        n: compteur.clone(),
+    }
+    .serve(transport)
+    .await
+    .expect("connexion MCP");
+    #[allow(deprecated)]
+    client
+        .subscribe(rmcp::model::SubscribeRequestParams::new("etiage://state"))
+        .await
+        .expect("abonnement");
+    *disque.courant.lock().unwrap() = Mesure {
+        libres: 290 * GIO,
+        total: 1_862 * GIO,
+    };
+    demon.tour().await;
+    let debut = std::time::Instant::now();
+    while compteur.load(Ordering::SeqCst) < 1 {
+        if debut.elapsed() > Duration::from_secs(2) {
+            panic!(
+                "aucune notification après l'abonnement (n={})",
+                compteur.load(Ordering::SeqCst)
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    #[allow(deprecated)]
+    client
+        .unsubscribe(rmcp::model::UnsubscribeRequestParams::new("etiage://state"))
+        .await
+        .expect("désabonnement");
+    *horloge.t.lock().unwrap() += 30;
+    *disque.courant.lock().unwrap() = Mesure {
+        libres: 140 * GIO,
+        total: 1_862 * GIO,
+    };
+    demon.tour().await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(
+        compteur.load(Ordering::SeqCst),
+        1,
+        "le client désabonné a encore reçu une mise à jour"
+    );
+    handle.abort();
+    std::fs::remove_dir_all(&d).ok();
+}
+
+struct CompteurMaj {
+    n: Arc<AtomicU32>,
+}
+
+impl rmcp::ClientHandler for CompteurMaj {
+    fn get_info(&self) -> rmcp::model::ClientConfig {
+        rmcp::model::ClientConfig::default()
+            .with_protocol_version(rmcp::model::ProtocolVersion::V_2025_06_18)
+    }
+
+    fn on_resource_updated(
+        &self,
+        _params: rmcp::model::ResourceUpdatedNotificationParam,
+        _context: rmcp::service::NotificationContext<rmcp::RoleClient>,
+    ) -> impl std::future::Future<Output = ()> + Send {
+        self.n.fetch_add(1, Ordering::SeqCst);
+        std::future::ready(())
+    }
+}
+
+/// Protocole 2026-07-28 : `subscriptions/listen` reçoit l'état tant que
+/// l'écoute est ouverte, et plus rien après son annulation.
+#[tokio::test]
+async fn une_ecoute_annulee_ne_recoit_plus_de_mise_a_jour() {
+    let d = tmp();
+    let port = port_libre();
+    std::fs::create_dir_all(d.join("racines")).unwrap();
+    let disque = Arc::new(DisqueDouble {
+        courant: Mutex::new(Mesure {
+            libres: 400 * GIO,
+            total: 1_862 * GIO,
+        }),
+    });
+    let horloge = Arc::new(HorlogeDouble {
+        t: Mutex::new(1_800_000_000),
+    });
+    let demon = Arc::new(Demon::new(
+        Config {
+            racines: vec![d.join("racines")],
+            domicile: d.clone(),
+            volume: PathBuf::from("/System/Volumes/Data"),
+            port_cli: port_libre(),
+            port_mcp: port,
+            ..Default::default()
+        },
+        Sondes {
+            disque: disque.clone(),
+            processus: Arc::new(ProcessusDouble { rustc: 0 }),
+            horloge: horloge.clone(),
+            notifieur: Arc::new(NotifDouble),
+        },
+        d.clone(),
+    ));
+    let handle = tokio::spawn(servir_mcp(demon.clone(), port));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let transport = StreamableHttpClientTransport::from_uri(format!("http://127.0.0.1:{port}/mcp"));
+    let client = rmcp::model::ClientConfig::default()
+        .serve_with_lifecycle(
+            transport,
+            ClientLifecycleMode::Discover {
+                preferred_versions: vec![rmcp::model::ProtocolVersion::V_2026_07_28],
+            },
+        )
+        .await
+        .expect("connexion MCP");
+    let mut ecoute = client
+        .listen(
+            rmcp::model::SubscriptionFilter::builder()
+                .resource_subscriptions(["etiage://state"])
+                .build(),
+        )
+        .await
+        .expect("écoute de etiage://state");
+    *disque.courant.lock().unwrap() = Mesure {
+        libres: 290 * GIO,
+        total: 1_862 * GIO,
+    };
+    demon.tour().await;
+    let premiere = tokio::time::timeout(Duration::from_secs(2), ecoute.next())
+        .await
+        .expect("la première mise à jour n'est pas arrivée")
+        .expect("flux d'écoute")
+        .expect("notification");
+    assert!(
+        matches!(
+            premiere,
+            rmcp::model::ServerNotification::ResourceUpdatedNotification(_)
+        ),
+        "{premiere:?}"
+    );
+    ecoute.cancel().await.expect("annulation");
+    *horloge.t.lock().unwrap() += 30;
+    *disque.courant.lock().unwrap() = Mesure {
+        libres: 140 * GIO,
+        total: 1_862 * GIO,
+    };
+    demon.tour().await;
+    let suite = tokio::time::timeout(Duration::from_millis(400), ecoute.next()).await;
+    assert!(
+        suite.is_err() || matches!(suite, Ok(Ok(None))),
+        "l'écoute annulée a encore reçu : {suite:?}"
+    );
     handle.abort();
     std::fs::remove_dir_all(&d).ok();
 }

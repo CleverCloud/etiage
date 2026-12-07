@@ -40,7 +40,10 @@ pub fn parcours_complet(racines: &[PathBuf], domicile: &Path, annuler: &AtomicBo
     let mut partiel = false;
     for racine in racines {
         if annuler.load(std::sync::atomic::Ordering::Relaxed) {
-            break;
+            // Un parcours coupé ne doit pas être daté comme complet,
+            // ni remplacer les caches déjà connus par une liste tronquée.
+            partiel = true;
+            return Parcours { trouves, partiel };
         }
         match std::fs::symlink_metadata(racine) {
             Ok(meta) if meta.is_dir() => {
@@ -50,6 +53,10 @@ pub fn parcours_complet(racines: &[PathBuf], domicile: &Path, annuler: &AtomicBo
             Ok(_) => partiel = true,  // racine qui n'est pas un répertoire
             Err(_) => partiel = true, // racine absente : disque externe débranché, etc.
         }
+    }
+    if annuler.load(std::sync::atomic::Ordering::Relaxed) {
+        partiel = true;
+        return Parcours { trouves, partiel };
     }
     for cache in CACHES_OUTILS {
         let p = domicile.join(cache);
@@ -73,6 +80,7 @@ fn explorer(
     annuler: &AtomicBool,
 ) {
     if annuler.load(std::sync::atomic::Ordering::Relaxed) {
+        *partiel = true;
         return;
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -81,6 +89,7 @@ fn explorer(
     };
     for entry in entries.flatten() {
         if annuler.load(std::sync::atomic::Ordering::Relaxed) {
+            *partiel = true;
             return;
         }
         let chemin = entry.path();
@@ -108,7 +117,10 @@ fn explorer(
                 genre: Genre::Target,
                 projet: projet.clone(),
             });
-            chercher_incrementals(&chemin, &projet, trouves, annuler);
+            if chercher_incrementals(&chemin, &projet, trouves, annuler) {
+                *partiel = true;
+                return;
+            }
             continue; // on ne descend pas dans un target
         }
         explorer(&chemin, dev_racine, trouves, partiel, annuler);
@@ -125,19 +137,22 @@ fn est_un_target(dir: &Path) -> bool {
 /// Cherche les `incremental` d'un target, aux positions reconnues :
 /// `{debug,release}/incremental`, `*/{debug,release}/incremental` et
 /// `*/*/{debug,release}/incremental`. Plus profond (cas Android), ignoré.
+/// Rend `true` si l'annulation a coupé la recherche : l'appelant doit
+/// marquer le parcours partiel, sinon un `incremental` manquant passerait
+/// pour absent.
 fn chercher_incrementals(
     target: &Path,
     projet: &Option<PathBuf>,
     trouves: &mut Vec<Trouve>,
     annuler: &AtomicBool,
-) {
+) -> bool {
     let mut niveau1 = Vec::new();
     let Ok(entries) = std::fs::read_dir(target) else {
-        return;
+        return false;
     };
     for entry in entries.flatten() {
         if annuler.load(std::sync::atomic::Ordering::Relaxed) {
-            return;
+            return true;
         }
         let chemin = entry.path();
         if std::fs::symlink_metadata(&chemin).is_ok_and(|m| m.is_dir()) {
@@ -146,7 +161,7 @@ fn chercher_incrementals(
     }
     for d1 in &niveau1 {
         if annuler.load(std::sync::atomic::Ordering::Relaxed) {
-            return;
+            return true;
         }
         let nom1 = d1
             .file_name()
@@ -189,6 +204,7 @@ fn chercher_incrementals(
             }
         }
     }
+    false
 }
 
 fn pousse_incremental(chemin: &Path, projet: &Option<PathBuf>, trouves: &mut Vec<Trouve>) {
@@ -282,6 +298,21 @@ mod tests {
         assert_eq!(inc.chemin, p.join("target/debug/incremental"));
         assert_eq!(inc.projet, Some(p));
         assert!(!r.partiel);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn un_parcours_annule_est_partiel() {
+        let d = tmp();
+        let p = d.join("p");
+        ecrire(&p.join("Cargo.toml"), 10);
+        ecrire(&p.join("target/debug/x"), 100);
+        let annuler = AtomicBool::new(true);
+        let r = parcours_complet(std::slice::from_ref(&d), &d, &annuler);
+        assert!(
+            r.partiel,
+            "un parcours annulé ne doit pas être pris pour complet"
+        );
         std::fs::remove_dir_all(&d).ok();
     }
 

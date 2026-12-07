@@ -393,3 +393,294 @@ async fn pas_d_inventaire_complet_en_vague() {
     );
     std::fs::remove_dir_all(&b.dossier).ok();
 }
+
+/// rustc dépasse déjà le seuil au démarrage : le moteur n'a pas encore
+/// deux échantillons, mais un parcours complet irait quand même marcher
+/// sur le disque pendant la compilation.
+#[tokio::test]
+async fn rustc_deja_eleve_ne_declenche_pas_de_parcours_complet() {
+    let b = banc(400, 30, 0.0, 60.0);
+    let action = b.demon.demander_inventaire(Demandeur::Automatique).await;
+    assert_ne!(
+        action,
+        Action::ParcoursComplet,
+        "rustc déjà au-dessus du seuil : pas de parcours complet"
+    );
+    std::fs::remove_dir_all(&b.dossier).ok();
+}
+
+fn ecrire_index(dossier: &std::path::Path, chemins: &[std::path::PathBuf]) {
+    let trouves: Vec<serde_json::Value> = chemins
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "chemin": c.to_string_lossy(),
+                "genre": "Target",
+                "projet": null,
+            })
+        })
+        .collect();
+    std::fs::write(
+        dossier.join("inventaire.json"),
+        serde_json::json!({ "trouves": trouves }).to_string(),
+    )
+    .unwrap();
+}
+
+async fn attendre_fin_inventaire(demon: &Demon, pris_avant: u64) {
+    let debut = Instant::now();
+    loop {
+        if demon.inventaire().pris_a != pris_avant {
+            return;
+        }
+        if debut.elapsed() > Duration::from_secs(3) {
+            panic!("l'inventaire n'a pas fini");
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Une racine absente rend le parcours partiel : les éléments déjà connus
+/// sous cette racine restent servis.
+#[tokio::test]
+async fn un_parcours_partiel_garde_les_elements_sous_une_racine_absente() {
+    let dossier = tmp();
+    let racine_ok = dossier.join("ok");
+    let racine_absente = dossier.join("absent");
+    std::fs::create_dir_all(&racine_ok).unwrap();
+    let connu = racine_absente.join("proj/target");
+    ecrire_index(&dossier, std::slice::from_ref(&connu));
+    let config = Config {
+        racines: vec![racine_ok, racine_absente],
+        domicile: dossier.clone(),
+        volume: PathBuf::from("/System/Volumes/Data"),
+        port_cli: port_libre(),
+        port_mcp: port_libre(),
+        charge_max: 60.0,
+        ..Default::default()
+    };
+    let demon = Demon::new(
+        config,
+        Sondes {
+            disque: Arc::new(DisqueDouble {
+                courant: Mutex::new(Mesure {
+                    libres: 400 * GIO,
+                    total: 1_862 * GIO,
+                }),
+                erreurs: Mutex::new(VecDeque::new()),
+            }),
+            processus: Arc::new(ProcessusDouble {
+                rustc: 0,
+                charge: 0.0,
+            }),
+            horloge: Arc::new(HorlogeDouble {
+                t: Mutex::new(1_800_000_000),
+            }),
+            notifieur: Arc::new(NotifDouble::default()),
+        },
+        dossier.clone(),
+    );
+    demon.definir_inventaire(Inventaire {
+        pris_a: 0,
+        complet_a: None,
+        partiel: false,
+        elements: vec![Element {
+            chemin: connu.to_string_lossy().into_owned(),
+            genre: Genre::Target,
+            octets: 5 * GIO,
+            derniere_ecriture: 0,
+            famille: Famille::SansObstacleConnu,
+            obstacles: vec![],
+        }],
+    });
+    let action = demon.demander_inventaire(Demandeur::Automatique).await;
+    assert_eq!(action, Action::ParcoursComplet);
+    attendre_fin_inventaire(&demon, 0).await;
+    let inv = demon.inventaire();
+    assert!(inv.partiel, "racine absente : parcours partiel");
+    assert!(inv.complet_a.is_none());
+    assert!(
+        inv.elements
+            .iter()
+            .any(|e| e.chemin == connu.to_string_lossy()),
+        "l'élément sous la racine non lue doit rester, obtenu : {inv:?}"
+    );
+    std::fs::remove_dir_all(&dossier).ok();
+}
+
+/// La charge coupe la mesure avant la fin : l'index déjà connu ne doit
+/// pas être remplacé par le préfixe remesuré.
+#[tokio::test]
+async fn une_interruption_de_charge_garde_l_index() {
+    let dossier = tmp();
+    let racines = dossier.join("racines");
+    std::fs::create_dir_all(&racines).unwrap();
+    let a = dossier.join("a");
+    let b = dossier.join("b");
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    std::fs::write(a.join("f"), "a").unwrap();
+    std::fs::write(b.join("f"), "b").unwrap();
+    ecrire_index(&dossier, &[a.clone(), b.clone()]);
+    let maintenant = 1_800_000_000u64;
+    let config = Config {
+        racines: vec![racines],
+        domicile: dossier.clone(),
+        volume: PathBuf::from("/System/Volumes/Data"),
+        port_cli: port_libre(),
+        port_mcp: port_libre(),
+        charge_max: 60.0,
+        // 0 : la coupure est immédiate, le test n'attend pas dix minutes.
+        pause_charge_s: 0,
+        ..Default::default()
+    };
+    let demon = Demon::new(
+        config,
+        Sondes {
+            disque: Arc::new(DisqueDouble {
+                courant: Mutex::new(Mesure {
+                    libres: 400 * GIO,
+                    total: 1_862 * GIO,
+                }),
+                erreurs: Mutex::new(VecDeque::new()),
+            }),
+            processus: Arc::new(ProcessusDouble {
+                rustc: 0,
+                charge: 100.0,
+            }),
+            horloge: Arc::new(HorlogeDouble {
+                t: Mutex::new(maintenant),
+            }),
+            notifieur: Arc::new(NotifDouble::default()),
+        },
+        dossier.clone(),
+    );
+    let pris_avant = maintenant - 1_000;
+    demon.definir_inventaire(Inventaire {
+        pris_a: pris_avant,
+        complet_a: Some(maintenant),
+        partiel: false,
+        elements: vec![
+            Element {
+                chemin: a.to_string_lossy().into_owned(),
+                genre: Genre::Target,
+                octets: 4 * GIO,
+                derniere_ecriture: 1,
+                famille: Famille::SansObstacleConnu,
+                obstacles: vec![],
+            },
+            Element {
+                chemin: b.to_string_lossy().into_owned(),
+                genre: Genre::Target,
+                octets: 2 * GIO,
+                derniere_ecriture: 1,
+                famille: Famille::SansObstacleConnu,
+                obstacles: vec![],
+            },
+        ],
+    });
+    let action = demon.demander_inventaire(Demandeur::Automatique).await;
+    assert_eq!(action, Action::Rafraichissement);
+    attendre_fin_inventaire(&demon, pris_avant).await;
+    let inv = demon.inventaire();
+    assert!(inv.partiel);
+    let mut chemins: Vec<&str> = inv.elements.iter().map(|e| e.chemin.as_str()).collect();
+    chemins.sort();
+    let mut attendus = vec![
+        a.to_string_lossy().into_owned(),
+        b.to_string_lossy().into_owned(),
+    ];
+    attendus.sort();
+    assert_eq!(chemins, attendus, "les deux postes connus restent servis");
+    std::fs::remove_dir_all(&dossier).ok();
+}
+
+/// Un parcours complet déjà en train de mesurer est coupé dès que rustc
+/// dépasse le seuil. Les tailles déjà connues restent servies.
+#[tokio::test]
+async fn une_vague_annule_le_parcours_deja_lance() {
+    let dossier = tmp();
+    let racines = dossier.join("racines");
+    let projet = racines.join("proj");
+    let target = projet.join("target");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::write(projet.join("Cargo.toml"), "[package]\nname=\"p\"\n").unwrap();
+    std::fs::write(target.join("f"), "x").unwrap();
+    ecrire_index(&dossier, std::slice::from_ref(&target));
+    let maintenant = 1_800_000_000u64;
+    let rustc = Arc::new(AtomicU32::new(0));
+    let demon = Demon::new(
+        Config {
+            racines: vec![racines],
+            domicile: dossier.clone(),
+            volume: PathBuf::from("/System/Volumes/Data"),
+            port_cli: port_libre(),
+            port_mcp: port_libre(),
+            charge_max: 60.0,
+            pause_charge_s: 1,
+            ..Default::default()
+        },
+        Sondes {
+            disque: Arc::new(DisqueDouble {
+                courant: Mutex::new(Mesure {
+                    libres: 400 * GIO,
+                    total: 1_862 * GIO,
+                }),
+                erreurs: Mutex::new(VecDeque::new()),
+            }),
+            processus: Arc::new(ProcessusPilotable {
+                rustc: rustc.clone(),
+                charge: 100.0,
+            }),
+            horloge: Arc::new(HorlogeDouble {
+                t: Mutex::new(maintenant),
+            }),
+            notifieur: Arc::new(NotifDouble::default()),
+        },
+        dossier.clone(),
+    );
+    demon.definir_inventaire(Inventaire {
+        pris_a: 0,
+        complet_a: None,
+        partiel: false,
+        elements: vec![Element {
+            chemin: target.to_string_lossy().into_owned(),
+            genre: Genre::Target,
+            octets: 7 * GIO,
+            derniere_ecriture: 1,
+            famille: Famille::SansObstacleConnu,
+            obstacles: vec![],
+        }],
+    });
+    let action = demon.demander_inventaire(Demandeur::Automatique).await;
+    assert_eq!(action, Action::ParcoursComplet);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    rustc.store(30, Ordering::SeqCst);
+    demon.tour().await;
+    attendre_fin_inventaire(&demon, 0).await;
+    let inv = demon.inventaire();
+    assert!(inv.partiel, "le parcours annulé reste partiel");
+    assert!(
+        inv.elements
+            .iter()
+            .any(|e| e.chemin == target.to_string_lossy() && e.octets == 7 * GIO),
+        "la taille connue reste servie : {inv:?}"
+    );
+    std::fs::remove_dir_all(&dossier).ok();
+}
+
+struct ProcessusPilotable {
+    rustc: Arc<AtomicU32>,
+    charge: f64,
+}
+impl SondeProcessus for ProcessusPilotable {
+    fn rustc(&self) -> u32 {
+        self.rustc.load(Ordering::SeqCst)
+    }
+    fn repertoires_de_compilation(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    fn charge(&self) -> f64 {
+        self.charge
+    }
+}
