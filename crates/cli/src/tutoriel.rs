@@ -24,9 +24,9 @@ LEVELS (worst of: free space, time until full)
   An alert fires on every level rise; reminders only when things worsen.
 
 SETUP (once)
-  etiage installer            # binary into ~/.local/bin + LaunchAgent
-  then add by hand the two blocks it prints:
-    claude mcp add --transport http etiage http://127.0.0.1:47113/mcp
+  etiage installer            # ~/.local/bin, LaunchAgent, and the MCP server
+                              # on each harness CLI found on PATH (user scope)
+  then paste the Claude Code hook it prints:
     run \"etiage hook claude-code\" on SessionStart and UserPromptSubmit
   Optional config: ~/Library/Application Support/etiage/config.json
 
@@ -71,6 +71,8 @@ mod tests {
         assert!(t.contains("disk_history"), "{t}");
         assert!(t.contains("etiage://state"), "{t}");
         assert!(t.contains("etiage installer"), "{t}");
+        assert!(t.contains("harness CLI"), "{t}");
+        assert!(t.contains("etiage hook claude-code"), "{t}");
         // les quatre niveaux tels que `status` les affiche
         for niveau in ["ok", "attention", "alerte", "critique"] {
             assert!(t.contains(niveau), "{niveau} absent de {t}");

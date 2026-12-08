@@ -28,11 +28,17 @@ etiage installer
 Homebrew pose le binaire. `etiage installer` le recopie dans
 `~/.local/bin/etiage`, écrit le LaunchAgent `com.clever-cloud.etiage`
 (qui lance `etiage daemon` à l'ouverture de session et le relance s'il
-s'arrête), et affiche deux blocs à coller à la main.
+s'arrête), et déclare le serveur MCP auprès des harnais dont la CLI est
+présente. Il affiche ensuite le hook Claude Code, à coller à la main :
+aucune CLI de harnais ne sait poser ce hook.
 
-Il ne modifie pas les fichiers de configuration des harnais : d'autres
-sessions les partagent. `etiage installer --dry-run` affiche les mêmes
-étapes sans rien écrire.
+Il n'écrit pas les fichiers de configuration des harnais. Il appelle
+leurs commandes, par la crate
+[mcp-install](https://github.com/CleverCloud/mcp-install) 0.3.0.
+La portée est celle de l'utilisateur. Un harnais absent est signalé, et
+l'installation continue. Amazon Q ne prend qu'un serveur stdio : il est
+signalé aussi. `etiage installer --dry-run` affiche les commandes sans
+les lancer et sans rien écrire.
 
 Sans Homebrew, avec Rust 1.100 :
 
@@ -46,14 +52,14 @@ Les données (configuration, historique, index) vont dans
 
 ### Brancher un agent
 
-Serveur MCP, en local seulement :
+Le serveur MCP écoute sur `http://127.0.0.1:47113/mcp`, sans
+authentification, et ne répond qu'en local. `etiage installer` le déclare
+sous le nom `etiage` pour Claude Code, Codex, pi, Grok, OpenCode, Vibe,
+Gemini, Cline et Amp. Relancer la commande reprend un harnais installé
+entre-temps.
 
-```sh
-claude mcp add --transport http etiage http://127.0.0.1:47113/mcp
-```
-
-Hook Claude Code, dans `~/.claude/settings.json`, sur `SessionStart` et
-`UserPromptSubmit` :
+Le hook Claude Code se colle dans `~/.claude/settings.json`, sur
+`SessionStart` et `UserPromptSubmit` :
 
 ```json
 {

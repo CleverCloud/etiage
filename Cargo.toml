@@ -11,6 +11,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 libc = "0.2"
 anyhow = "1"
+# Pas encore publiée sur crates.io. La révision est le tag v0.3.0.
+mcp-install = { git = "https://github.com/CleverCloud/mcp-install", rev = "9fcdba0c006814ff333381b77a5fe1331b229a22" }
 rmcp = { version = "3", features = ["server", "transport-streamable-http-server"] }
 etiage-coeur = { path = "crates/coeur" }
 etiage-sondes = { path = "crates/sondes" }

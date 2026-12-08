@@ -59,8 +59,8 @@ enum SousCommande {
         /// Target harness: `claude-code`.
         harnais: String,
     },
-    /// Install the binary into ~/.local/bin and the LaunchAgent, then print
-    /// the config blocks to add by hand.
+    /// Install the binary and the LaunchAgent, register the local MCP server
+    /// with the harness CLIs on PATH, and print the Claude Code hook to paste.
     Installer {
         /// Print what would be done without touching anything.
         #[arg(long = "dry-run")]
@@ -126,7 +126,11 @@ async fn main() -> ExitCode {
                 .unwrap_or_else(|| PathBuf::from("/"));
             let binaire = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("etiage"));
             let uid = unsafe { libc::getuid() };
-            match installer::installer(a_blanc, !a_blanc, &home, &binaire, &dossier, uid) {
+            // Seul ce chemin lance les vraies CLI. Les tests injectent un
+            // coureur qui n'exécute rien : un ProcessRunner ici écrirait la
+            // configuration du poste qui fait tourner la suite.
+            let poseur = mcp_install::Installer::new().scope(mcp_install::Scope::User);
+            match installer::installer(a_blanc, !a_blanc, &home, &binaire, &dossier, uid, &poseur) {
                 Ok(texte) => {
                     println!("{texte}");
                     ExitCode::from(0)

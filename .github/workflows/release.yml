@@ -44,7 +44,7 @@ jobs:
           brew install CleverCloud/misc/etiage
           etiage installer
 
-          etiage installer écrit le LaunchAgent et affiche deux blocs à coller. Il ne modifie pas la configuration des harnais. étiage ne supprime jamais rien.
+          etiage installer écrit le LaunchAgent, déclare le serveur MCP local auprès des harnais dont la CLI est présente, et affiche le hook Claude Code à coller. Il n'écrit pas les fichiers de configuration des harnais. étiage ne supprime jamais rien.
           EOF
           gh release create "${GITHUB_REF_NAME}" "${archive}" \
             --repo "${GITHUB_REPOSITORY}" \
