@@ -23,8 +23,8 @@ entier avant la tâche 1 ; ce plan en découle et ne le répète pas.
 
 ## Contraintes globales
 
-- Répertoire du projet : `/Users/waxzce/work/tool/etiage`. Le binaire, la
-  commande et le dépôt s'écrivent `etiage`, sans accent.
+- Le dépôt est la racine du clone. Le binaire, la commande et le dépôt
+  s'écrivent `etiage`, sans accent.
 - **étiage ne supprime jamais rien.** Le seul appel de suppression de fichier
   autorisé dans tout le code est la purge de son propre historique, dans
   `crates/sondes/src/historique.rs`.
@@ -45,9 +45,8 @@ entier avant la tâche 1 ; ce plan en découle et ne le répète pas.
 - Chaque message de commit se termine par une ligne `prompt:` résumant la
   consigne qui a produit le changement.
 - Avant chaque commit : `scripts/verifier.sh` doit sortir 0.
-- Le premier `jj git push` vers
-  `git@gitlab.corp.clever-cloud.com:waxzce/etiage.git` est autorisé par
-  Quentin ; il a lieu à la fin de la tâche 1.
+- Le dépôt public est `git@github.com:CleverCloud/etiage.git`. Le premier
+  envoi a lieu à la fin de la tâche 1.
 - Poste cible : macOS, volume `/System/Volumes/Data`. `cargo` et `rustc`
   sont des relais rustup : le `rust-toolchain.toml` du dépôt est honoré.
 
@@ -101,8 +100,8 @@ Noms des paquets : `etiage-coeur`, `etiage-sondes`, `etiage-serveur`,
 **Fichiers :** tout ce qui est à la racine dans l'arborescence, plus un
 `lib.rs` ou `main.rs` vide par crate.
 
-- [ ] **Étape 1 :** `cd /Users/waxzce/work/tool/etiage && jj git init
-  --colocate`. Le répertoire contient déjà `docs/`.
+- [ ] **Étape 1 :** à la racine du dépôt, `jj git init --colocate`. Le
+  répertoire contient déjà `docs/`.
 - [ ] **Étape 2 :** créer l'espace de travail et les quatre crates.
   `rust-toolchain.toml` : `channel = "1.100.0"`, composants `rustfmt` et
   `clippy`. `.cargo/config.toml` : `[build]` `incremental = false`.
@@ -120,8 +119,8 @@ Noms des paquets : `etiage-coeur`, `etiage-sondes`, `etiage-serveur`,
 - [ ] **Étape 6 :** vérifier. `scripts/verifier.sh` → sort 0.
   `rustc --version` dans le dépôt → `rustc 1.100.0`.
 - [ ] **Étape 7 :** commit, puis `jj git remote add origin
-  git@gitlab.corp.clever-cloud.com:waxzce/etiage.git`, `jj bookmark set
-  main -r @-`, `jj git push`. Vérifier que les trois jobs passent.
+  git@github.com:CleverCloud/etiage.git`, `jj bookmark set main -r @-`,
+  `jj git push`. Vérifier que les trois jobs passent.
 
 ---
 
@@ -665,7 +664,7 @@ dans chaque sens, puis fermeture) :
 - Notification, à chaque `Montee` et `Rappel` (jamais pour une `Descente`).
   Titre : `Disque : attention`, `Disque : alerte` ou `Disque : critique`.
   Corps : `148 Gio libres, environ 2 h 10 restantes. Plus gros poste :
-  clever-ai-code-gen/integration (101 Gio).` ; sans temps restant :
+  api/integration (101 Gio).` ; sans temps restant :
   `148 Gio libres.` ; sans inventaire : pas de seconde phrase.
 
 - [ ] **Étape 1 : tests qui échouent** (doubles des quatre traits écrits
@@ -805,7 +804,7 @@ format si ce n'est plus le cas.
 
   ```
   [etiage] Disque en ALERTE : 148 Gio libres sur 1 862, environ 2 h 10 avant saturation.
-  Plus gros postes récupérables : clever-ai-code-gen/integration (101 Gio), … 
+  Plus gros postes récupérables : api/integration (101 Gio), … 
   Avant toute suppression, interroge l'outil MCP disque_recuperable : il indique
   les obstacles connus (compilation en cours, service, travail non poussé).
   etiage ne supprime rien et ne t'autorise à rien supprimer.
@@ -838,8 +837,8 @@ format si ce n'est plus le cas.
 `etiage installer [--a-blanc]` :
 
 1. copie le binaire courant dans `~/.local/bin/etiage` ;
-2. écrit `~/Library/LaunchAgents/org.waxzce.etiage.plist` : `Label`
-   `org.waxzce.etiage`, `ProgramArguments` `[~/.local/bin/etiage, daemon]`
+2. écrit `~/Library/LaunchAgents/com.clever-cloud.etiage.plist` : `Label`
+   `com.clever-cloud.etiage`, `ProgramArguments` `[~/.local/bin/etiage, daemon]`
    en chemins absolus, `RunAtLoad` et `KeepAlive` à vrai, journaux dans le
    dossier de données ;
 3. charge l'agent (`launchctl bootstrap gui/<uid> <plist>`, après un

@@ -357,7 +357,7 @@ async fn la_notification_nomme_le_plus_gros_poste() {
         complet_a: Some(maintenant),
         partiel: false,
         elements: vec![Element {
-            chemin: "/x/clever-ai-code-gen/integration".into(),
+            chemin: "/x/api/integration".into(),
             genre: Genre::Target,
             octets: 101 * GIO,
             derniere_ecriture: 0,
@@ -369,9 +369,7 @@ async fn la_notification_nomme_le_plus_gros_poste() {
     let envois = b.notifs.envois.lock().unwrap();
     assert_eq!(envois.len(), 1);
     assert!(
-        envois[0]
-            .1
-            .contains("clever-ai-code-gen/integration (101 Gio)"),
+        envois[0].1.contains("api/integration (101 Gio)"),
         "{}",
         envois[0].1
     );

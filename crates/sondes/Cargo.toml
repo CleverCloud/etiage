@@ -2,6 +2,9 @@
 name = "etiage-sondes"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/CleverCloud/etiage"
+description = "Sondes macOS d'étiage : disque, processus, notifications"
 
 [dependencies]
 etiage-coeur.workspace = true

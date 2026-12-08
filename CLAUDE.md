@@ -3,8 +3,8 @@
 Reprend la section « Contraintes globales » du plan de construction
 (`docs/2026-11-17-plan-de-construction.md`).
 
-- Répertoire du projet : `/Users/waxzce/work/tool/etiage`. Le binaire, la
-  commande et le dépôt s'écrivent `etiage`, sans accent.
+- Le dépôt est la racine du clone. Le binaire, la commande et le dépôt
+  s'écrivent `etiage`, sans accent.
 - **étiage ne supprime jamais rien.** Le seul appel de suppression de fichier
   autorisé dans tout le code est la purge de son propre historique, dans
   `crates/sondes/src/historique.rs`.

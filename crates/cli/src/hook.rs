@@ -233,7 +233,7 @@ mod tests {
             rustc: 0,
         };
         let plus_gros = vec![Element {
-            chemin: "/Users/quentin/work/clever-ai-code-gen/integration".into(),
+            chemin: "/Users/ada/src/api/integration".into(),
             genre: etiage_coeur::Genre::Target,
             octets: 101 * GIO,
             derniere_ecriture: 0,
@@ -243,11 +243,8 @@ mod tests {
         let t = texte_alerte(&etat, &plus_gros);
         assert!(t.contains("148 GiB free of 1 862"), "{t}");
         assert!(t.contains("about 2 h 10 until full"), "{t}");
-        assert!(
-            t.contains("clever-ai-code-gen/integration (101 GiB)"),
-            "{t}"
-        );
-        assert!(!t.contains("/Users/quentin"), "{t}");
+        assert!(t.contains("api/integration (101 GiB)"), "{t}");
+        assert!(!t.contains("/Users/ada"), "{t}");
     }
 
     #[test]

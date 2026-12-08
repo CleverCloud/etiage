@@ -37,7 +37,7 @@ pub fn formater_nombre(n: u64) -> String {
 }
 
 /// Nom court d'un poste : ses deux derniers composants de chemin,
-/// « /Users/quentin/work/clever-ai-code-gen/integration » → « clever-ai-code-gen/integration ».
+/// « /Users/ada/src/api/integration » → « api/integration ».
 pub fn nom_poste(chemin: &str) -> String {
     let composants: Vec<&str> = chemin.split('/').filter(|c| !c.is_empty()).collect();
     composants
@@ -65,8 +65,8 @@ mod tests {
     #[test]
     fn le_nom_du_poste_garde_deux_composants() {
         assert_eq!(
-            nom_poste("/Users/quentin/work/clever-ai-code-gen/integration"),
-            "clever-ai-code-gen/integration"
+            nom_poste("/Users/ada/src/api/integration"),
+            "api/integration"
         );
         assert_eq!(nom_poste("/x/p/target"), "p/target");
         assert_eq!(nom_poste("target"), "target");

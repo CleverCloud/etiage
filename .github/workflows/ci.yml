@@ -1,0 +1,22 @@
+# Même périmètre que .gitlab-ci.yml : Linux ne peut pas construire les
+# sondes macOS. Le cœur, lui, n'a ni horloge ni disque, et c'est lui que
+# cette vérification couvre. Le reste se lance avec scripts/verifier.sh
+# sur un poste macOS.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy -p etiage-coeur --all-targets -- -D warnings
+      - run: cargo test -p etiage-coeur

@@ -7,8 +7,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Label du LaunchAgent.
-pub const LABEL: &str = "org.waxzce.etiage";
+/// Identité publique du LaunchAgent.
+///
+/// launchd retrouve l'agent par cette chaîne. Un nom personnel lierait
+/// chaque installation à un poste plutôt qu'au projet publié.
+pub const LABEL: &str = "com.clever-cloud.etiage";
 /// Port du serveur MCP affiché dans le bloc de configuration.
 pub const PORT_MCP: u16 = 47_113;
 
@@ -166,7 +169,7 @@ mod tests {
     fn le_plist_pointe_vers_local_bin() {
         let d = tmp();
         let plist = generer_plist(&d, &d.join("Library/Application Support/etiage"));
-        assert!(plist.contains("<string>org.waxzce.etiage</string>"));
+        assert!(plist.contains("<string>com.clever-cloud.etiage</string>"));
         assert!(plist.contains(&format!(
             "<string>{}/.local/bin/etiage</string>",
             d.display()
@@ -201,7 +204,7 @@ mod tests {
         installer(false, false, &d, &binaire, &data, 501).unwrap();
         assert!(d.join(".local/bin/etiage").exists());
         assert!(
-            d.join("Library/LaunchAgents/org.waxzce.etiage.plist")
+            d.join("Library/LaunchAgents/com.clever-cloud.etiage.plist")
                 .exists()
         );
         // jamais de .claude/ créé : les blocs sont seulement affichés

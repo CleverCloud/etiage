@@ -1,45 +1,115 @@
 # étiage
 
-Surveillance de l'espace disque d'un poste macOS. Un démon mesure l'espace
-libre toutes les 30 secondes, calcule un niveau (`ok`, `attention`, `alerte`,
-`critique`), alerte l'humain par notification macOS et les agents par MCP et
-par hook — et **ne supprime jamais rien** : il inventorie ce qui est
-récupérable, c'est l'humain qui décide.
+Disk-space watchdog for a macOS workstation. It measures, warns, and never deletes.
 
-Spec : `docs/2026-11-17-cahier-des-charges.md`. Plan de construction :
-`docs/2026-11-17-plan-de-construction.md`.
+étiage surveille l'espace libre d'un Mac où des compilations Rust remplissent
+le disque sans prévenir. Toutes les 30 secondes il mesure l'espace libre,
+estime le temps avant saturation, et en tire un niveau : `ok`, `attention`,
+`alerte` ou `critique`. Il prévient l'humain par une notification macOS, et
+les agents par un serveur MCP et un hook. Il inventorie ce qui est
+récupérable, et signale ce qu'il vaut mieux ne pas toucher (compilation en
+cours, service, travail non poussé).
 
-## Installation
+**Il ne supprime jamais rien.** La suppression reste une décision humaine.
+
+Le même mode d'emploi, en anglais, s'affiche avec `etiage tutorial`.
+
+Spec : [`docs/2026-11-17-cahier-des-charges.md`](docs/2026-11-17-cahier-des-charges.md).
+
+## Installer
+
+Rust 1.100 et un Mac. Le volume mesuré par défaut est `/System/Volumes/Data`.
 
 ```sh
 cargo build --release -p etiage
-./target/release/etiage installer          # pose ~/.local/bin/etiage + le LaunchAgent
-./target/release/etiage installer --dry-run # print without touching anything
+./target/release/etiage installer
 ```
 
-Le binaire est copié dans `~/.local/bin/etiage` ; le LaunchAgent
-(`org.waxzce.etiage`) pointe dessus, jamais dans un `target/`. `launchctl`
-le garde en vie. Données (historique, config) dans
+L'installateur fait trois choses, et s'arrête là :
+
+1. il copie le binaire dans `~/.local/bin/etiage` ;
+2. il écrit le LaunchAgent `com.clever-cloud.etiage`, qui lance
+   `etiage daemon` à l'ouverture de session et le relance s'il s'arrête ;
+3. il affiche deux blocs à coller à la main.
+
+Il ne modifie pas les fichiers de configuration des harnais : d'autres
+sessions les partagent. `etiage installer --dry-run` affiche les mêmes
+étapes sans rien écrire.
+
+Les données (configuration, historique, index) vont dans
 `~/Library/Application Support/etiage/`.
 
-## Commandes
+### Brancher un agent
 
-| Commande | Effet |
+Serveur MCP, en local seulement :
+
+```sh
+claude mcp add --transport http etiage http://127.0.0.1:47113/mcp
+```
+
+Hook Claude Code, dans `~/.claude/settings.json`, sur `SessionStart` et
+`UserPromptSubmit` :
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      { "matcher": "", "hooks": [{ "type": "command", "command": "etiage hook claude-code" }] }
+    ],
+    "UserPromptSubmit": [
+      { "matcher": "", "hooks": [{ "type": "command", "command": "etiage hook claude-code" }] }
+    ]
+  }
+}
+```
+
+Le hook ne bloque jamais une session : s'il ne joint pas le démon, il se
+tait et sort 0. Il parle au début d'une session, puis seulement quand le
+niveau change.
+
+## S'en servir
+
+| Moment | Commande |
 |---|---|
-| `etiage daemon` | lance le démon (launchd le relance) |
-| `etiage status [--json]` | état courant ; codes de sortie 0 `ok`, 1 `attention`, 2 `alerte`, 3 `critique`, 4 démon injoignable |
-| `etiage inventory [--force] [--json]` | ce qui est récupérable, en lecture seule |
-| `etiage history [--since 7d] [--json]` | échantillons agrégés |
-| `etiage acknowledge --for 4h` | fait taire les rappels du niveau courant |
-| `etiage hook claude-code` | sortie pour un hook de harnais (ne bloque jamais, sort 0) |
-| `etiage installer [--dry-run]` | pose le binaire et le LaunchAgent, affiche les blocs de config |
-| `etiage tutorial` | affiche un tutoriel : pourquoi étiage existe et comment l'utiliser |
+| Le disque va-t-il bien ? | `etiage status` |
+| Qu'est-ce qui prend la place ? | `etiage inventory` |
+| Depuis quand ça descend ? | `etiage history --since 24h` |
+| J'ai vu, cesse de rappeler | `etiage acknowledge --for 4h` |
+| Le mode d'emploi, en anglais | `etiage tutorial` |
+
+`etiage status` sort 0 pour `ok`, 1 pour `attention`, 2 pour `alerte`,
+3 pour `critique`, 4 si le démon ne répond pas. `--json` donne l'état brut,
+pour `status`, `inventory` et `history`.
+
+`etiage inventory` est en lecture seule. Il décrit chaque poste récupérable
+et les obstacles connus. `--force` relance une mesure même pendant une vague
+de compilation ; sans ce drapeau, étiage ne parcourt pas le disque tant que
+`rustc` est chargé.
+
+`etiage acknowledge --for 4h` fait taire les rappels du niveau courant. Une
+montée de niveau parle quand même.
+
+## Ce que voit un agent
+
+Le serveur MCP écoute sur `http://127.0.0.1:47113/mcp`. Rien ne sort de la
+machine. Il n'a pas d'authentification : un processus local peut lire l'état.
+
+| Outil ou ressource | Rend |
+|---|---|
+| `disk_state` | niveau, espace libre, débits, temps restant, plus gros postes |
+| `disk_recoverable` | l'inventaire ; `refresh: true` le remesure, au plus une fois par 15 min |
+| `disk_history` | échantillons agrégés, 24 h par défaut |
+| `etiage://state` | comme `disk_state`, avec une notification à chaque changement |
+
+Devant une alerte : `disk_state` pour le temps restant, `disk_recoverable`
+pour les candidats, et laisser ce qui a un obstacle. étiage indique. Il
+n'autorise aucune suppression.
 
 ## Niveaux
 
-Le niveau est le pire de deux critères, espace libre et temps restant
-(calculé sur la pente la plus pessimiste de deux fenêtres glissantes,
-5 min et 60 min) :
+Le niveau est le pire des deux : espace libre, ou temps restant. Le temps
+restant sort de la pente la plus pessimiste entre une fenêtre de 5 minutes
+et une fenêtre de 60 minutes.
 
 | Niveau | Espace libre | ou temps restant |
 |---|---|---|
@@ -48,20 +118,21 @@ Le niveau est le pire de deux critères, espace libre et temps restant
 | `alerte` | moins de 150 Gio | moins de 3 h |
 | `critique` | moins de 50 Gio | moins de 45 min |
 
-Anti-rebond : on monte de niveau immédiatement, on ne redescend qu'après
-10 minutes sous le seuil. Une alerte par montée de niveau, puis un rappel
-seulement si la situation a empiré (20 Gio de moins en `alerte`, 5 Gio en
-`critique`). Un niveau stable des jours ne rappelle rien.
+On monte de niveau tout de suite. On ne redescend qu'après 10 minutes sous
+le seuil. Une alerte à chaque montée, puis un rappel seulement si la
+situation empire : 20 Gio de moins en `alerte`, 5 Gio en `critique`. Un
+niveau stable ne rappelle rien.
 
 ## Configuration
 
-`~/Library/Application Support/etiage/config.json`, absent = défauts,
-fichier partiel valide :
+`~/Library/Application Support/etiage/config.json`. Absent, ce sont les
+défauts. Un fichier partiel est valide : les champs manquants restent aux
+défauts.
 
 ```json
 {
   "volume": "/System/Volumes/Data",
-  "racines": ["/Users/quentin/work"],
+  "racines": ["/Users/exemple/work"],
   "periode_s": 30,
   "port_mcp": 47113,
   "port_cli": 47114,
@@ -80,45 +151,20 @@ fichier partiel valide :
 }
 ```
 
-## Canaux d'alerte
-
-- **Humain** : notification macOS à chaque montée de niveau et à chaque
-  rappel (niveau, espace libre, temps restant, plus gros poste).
-- **Agents, par MCP** : serveur streamable HTTP sur `http://127.0.0.1:47113/mcp`
-  avec les outils `disk_state`, `disk_recoverable`, `disk_history`
-  et la ressource `etiage://state` (avec notification de changement).
-- **Agents, par hook** : `etiage hook claude-code` ne parle qu'au début de
-  session et à chaque changement de niveau ; il ne bloque jamais rien.
-
-`etiage installer` affiche les deux blocs à ajouter à la main (le serveur
-MCP et le hook dans `~/.claude/settings.json`) : il ne touche pas lui-même
-aux fichiers de configuration des harnais, que d'autres sessions partagent.
-
-## Architecture
-
-Quatre crates, un cœur pur testé sans horloge ni disque :
-
-```
-crates/coeur    calculs purs (échantillons → décisions) : seuils, vitesses,
-                niveaux, anti-rebond, moteur d'alerte, inventaire, texte
-crates/sondes   accès système macOS : statfs, processus, notifications,
-                historique JSONL, parcours de disque en lecture seule
-crates/serveur  le démon : boucle de mesure, protocole CLI sur
-                127.0.0.1:47114, serveur MCP rmcp sur 47113
-crates/cli      le binaire `etiage` : daemon, status, inventory,
-                history, acknowledge, hook, installer
-```
+`racines` sont les répertoires que l'inventaire parcourt. Les seuils sont
+en octets (`1 Gio = 1 << 30`) et en secondes. `seuil_vague` est le nombre
+de processus `rustc` à partir duquel étiage considère qu'une compilation est
+en cours et s'abstient de parcourir le disque.
 
 ## Développement
 
 ```sh
-./scripts/verifier.sh   # cargo fmt --check + clippy -D warnings + test --workspace
+./scripts/verifier.sh   # fmt, clippy -D warnings, tests de tout l'espace de travail
 ```
 
-Tests écrits d'abord, noms en français. jj colocalisé, toolchain épinglée
-(`rust-toolchain.toml`), `CARGO_INCREMENTAL=0` dans `.cargo/config.toml` :
-étiage ne doit pas nourrir le problème qu'il surveille.
+La CI GitHub, comme la CI GitLab du fichier `.gitlab-ci.yml`, tourne sous
+Linux et ne construit que `etiage-coeur` : les sondes, le démon et
+l'installateur appellent des API macOS. `scripts/verifier.sh` est la
+vérification complète, sur un Mac.
 
-Le test `crates/cli/tests/aucune_suppression.rs` garantit qu'aucun appel de
-suppression de fichier n'existe hors de la purge de l'historique propre à
-étiage (30 jours).
+Licence [Apache-2.0](LICENSE).

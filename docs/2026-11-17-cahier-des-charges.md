@@ -20,8 +20,8 @@ Faits mesurés sur ce poste entre le 9 et le 17 novembre 2026 (disque de
   `target/**/incremental/` de Rust. 235 Go dans `~/work/cc` le 9 novembre,
   430 Go sous `~/work` le 17, dont 101 Go pour un seul projet.
 - `cargo-sweep` ne les voit pas (il ne traite que les artefacts à empreinte,
-  et rien de moins de 7 jours). Le nettoyage existant (`macup cleanup`) a
-  rendu 182 Mio un jour où 45 Go de caches s'étaient accumulés.
+  et rien de moins de 7 jours). Le nettoyage déjà en place a rendu 182 Mio
+  un jour où 45 Go de caches s'étaient accumulés.
 - Personne n'a été prévenu. Chaque épisode a été découvert parce que Quentin
   a demandé « on est full disk ? ».
 
@@ -52,7 +52,7 @@ savoir **quoi** grossit, pour qu'un humain ou un agent décide.
 
 - Supprimer quoi que ce soit. étiage ne possède aucun code de suppression.
 - Surveiller plusieurs machines, ou autre chose que le disque.
-- Remplacer `macup cleanup`.
+- Remplacer le nettoyage déjà en place sur le poste.
 
 **Anti-buts** — ce qui ferait d'étiage un échec même s'il fonctionne
 
@@ -231,8 +231,7 @@ harnais, que d'autres sessions partagent. **[choix de Claude]**
 
 ## 8. Écrit pour être codé par des agents
 
-Contraintes de forme, tirées de ce qui a marché sur `macup` et
-`ai-subscriptions` :
+Contraintes de forme, reprises de ce qui a déjà marché :
 
 - **Cœur pur.** Le calcul des vitesses, des niveaux et de l'anti-rebond ne
   touche ni l'horloge ni le disque : il reçoit des échantillons et rend des
@@ -249,8 +248,9 @@ Contraintes de forme, tirées de ce qui a marché sur `macup` et
 - **Toolchain épinglée** par `rust-toolchain.toml`, édition 2024.
 - **`CARGO_INCREMENTAL=0`** dans `.cargo/config.toml` du dépôt : étiage ne
   doit pas nourrir le problème qu'il surveille.
-- **Dépôt** `~/work/tool/etiage`, sous jj colocalisé, CI GitLab à trois jobs
-  (format, clippy, tests) comme `macup`.
+- **Dépôt** public `https://github.com/CleverCloud/etiage`, sous jj
+  colocalisé, CI à trois jobs (format, clippy, tests). Sous Linux elle ne
+  couvre que le cœur ; le reste est macOS.
 - **Critères d'acceptation = scénarios rejoués.** Chaque épisode du §1
   devient une suite d'échantillons et un test. Il n'existe pas de relevés
   bruts : seulement quelques points mesurés à la main (annexe). Les suites
@@ -288,8 +288,7 @@ transport HTTP du serveur MCP et choix du port.
 
 4. **Nom** : étiage. La commande, le binaire et le dépôt s'écrivent sans
    accent : `etiage`.
-5. **Dépôt distant** : `gitlab.corp.clever-cloud.com:waxzce/etiage`, comme
-   `macup`.
+5. **Dépôt public** : `https://github.com/CleverCloud/etiage`.
 6. **Version 2 (purge à confirmer)** : pas de décision avant la fin de la
    version 1. La version 1 n'en tient pas compte.
 7. **Construction** : le plan sert de prompt à une session de construction

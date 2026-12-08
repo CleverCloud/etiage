@@ -15,3 +15,5 @@ Première version livrable du cahier des charges v1.
   `resources/updated`.
 - Un dépôt jj sans `.git` à la racine, poussé et propre, n'est plus
   classé « non poussé » à cause du commit de copie de travail vide.
+- Le LaunchAgent s'appelle `com.clever-cloud.etiage`. Un agent déjà chargé
+  sous l'ancien nom n'est pas arrêté par le nouvel installateur.

@@ -2,6 +2,9 @@
 name = "etiage"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/CleverCloud/etiage"
+description = "Surveillance de l'espace disque d'un poste macOS, sans jamais rien supprimer"
 
 [[bin]]
 name = "etiage"
