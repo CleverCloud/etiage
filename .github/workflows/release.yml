@@ -1,0 +1,51 @@
+# Une étiquette v* publie le binaire macOS Apple Silicon en pièce jointe
+# de la release GitHub. Linux ne peut pas construire les sondes. La formule
+# Homebrew vit dans CleverCloud/homebrew-tap et s'aligne sur cette release.
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.0
+      - name: Vérifier l'architecture
+        run: test "$(uname -m)" = "arm64"
+      - name: Construire
+        run: cargo build --release -p etiage
+      - name: Vérifier la version annoncée
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          ./target/release/etiage --version | grep -F "etiage ${version}"
+      - name: Empaqueter
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          tar -czf "etiage-${version}_macos.tar.gz" -C target/release etiage
+      - name: Publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          archive="etiage-${version}_macos.tar.gz"
+          cat > notes.md <<EOF
+          Binaire macOS Apple Silicon.
+
+          brew install CleverCloud/homebrew-tap/etiage
+          etiage installer
+
+          etiage installer écrit le LaunchAgent et affiche deux blocs à coller. Il ne modifie pas la configuration des harnais. étiage ne supprime jamais rien.
+          EOF
+          gh release create "${GITHUB_REF_NAME}" "${archive}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "etiage ${version}" \
+            --notes-file notes.md

@@ -18,23 +18,28 @@ Spec : [`docs/2026-11-17-cahier-des-charges.md`](docs/2026-11-17-cahier-des-char
 
 ## Installer
 
-Rust 1.100 et un Mac. Le volume mesuré par défaut est `/System/Volumes/Data`.
+Un Mac Apple Silicon. Le volume mesuré par défaut est `/System/Volumes/Data`.
+
+```sh
+brew install CleverCloud/homebrew-tap/etiage
+etiage installer
+```
+
+Homebrew pose le binaire. `etiage installer` le recopie dans
+`~/.local/bin/etiage`, écrit le LaunchAgent `com.clever-cloud.etiage`
+(qui lance `etiage daemon` à l'ouverture de session et le relance s'il
+s'arrête), et affiche deux blocs à coller à la main.
+
+Il ne modifie pas les fichiers de configuration des harnais : d'autres
+sessions les partagent. `etiage installer --dry-run` affiche les mêmes
+étapes sans rien écrire.
+
+Sans Homebrew, avec Rust 1.100 :
 
 ```sh
 cargo build --release -p etiage
 ./target/release/etiage installer
 ```
-
-L'installateur fait trois choses, et s'arrête là :
-
-1. il copie le binaire dans `~/.local/bin/etiage` ;
-2. il écrit le LaunchAgent `com.clever-cloud.etiage`, qui lance
-   `etiage daemon` à l'ouverture de session et le relance s'il s'arrête ;
-3. il affiche deux blocs à coller à la main.
-
-Il ne modifie pas les fichiers de configuration des harnais : d'autres
-sessions les partagent. `etiage installer --dry-run` affiche les mêmes
-étapes sans rien écrire.
 
 Les données (configuration, historique, index) vont dans
 `~/Library/Application Support/etiage/`.
@@ -166,5 +171,9 @@ La CI GitHub, comme la CI GitLab du fichier `.gitlab-ci.yml`, tourne sous
 Linux et ne construit que `etiage-coeur` : les sondes, le démon et
 l'installateur appellent des API macOS. `scripts/verifier.sh` est la
 vérification complète, sur un Mac.
+
+Une étiquette `v*` publie le binaire Apple Silicon sur la release GitHub.
+Le tap `CleverCloud/homebrew-tap` aligne ensuite `Formula/etiage.rb` sur
+cette archive.
 
 Licence [Apache-2.0](LICENSE).
