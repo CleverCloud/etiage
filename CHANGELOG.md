@@ -17,6 +17,6 @@ Première version livrable du cahier des charges v1.
   classé « non poussé » à cause du commit de copie de travail vide.
 - Le LaunchAgent s'appelle `com.clever-cloud.etiage`. Un agent déjà chargé
   sous l'ancien nom n'est pas arrêté par le nouvel installateur.
-- L'installation passe par `brew install CleverCloud/homebrew-tap/etiage`,
+- L'installation passe par `brew install CleverCloud/misc/etiage`,
   puis `etiage installer`. Le binaire publié vise Apple Silicon. La formule
-  du tap suit les releases GitHub.
+  vit dans `CleverCloud/homebrew-misc` et suit les releases GitHub.

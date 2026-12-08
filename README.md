@@ -21,7 +21,7 @@ Spec : [`docs/2026-11-17-cahier-des-charges.md`](docs/2026-11-17-cahier-des-char
 Un Mac Apple Silicon. Le volume mesuré par défaut est `/System/Volumes/Data`.
 
 ```sh
-brew install CleverCloud/homebrew-tap/etiage
+brew install CleverCloud/misc/etiage
 etiage installer
 ```
 
@@ -173,7 +173,7 @@ l'installateur appellent des API macOS. `scripts/verifier.sh` est la
 vérification complète, sur un Mac.
 
 Une étiquette `v*` publie le binaire Apple Silicon sur la release GitHub.
-Le tap `CleverCloud/homebrew-tap` aligne ensuite `Formula/etiage.rb` sur
-cette archive.
+Le tap `CleverCloud/homebrew-misc` (celui de `mdr`) aligne ensuite
+`Formula/etiage.rb` sur cette archive.
 
 Licence [Apache-2.0](LICENSE).
