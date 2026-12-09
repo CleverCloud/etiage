@@ -16,6 +16,8 @@ use rmcp::{ClientLifecycleMode, ClientServiceExt, ServiceExt};
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
 fn tmp() -> PathBuf {
+    // See `run_inventory`: keep the inventory thread schedulable.
+    unsafe { std::env::set_var("ETIAGE_TEST_FOREGROUND_INVENTORY", "1") };
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
     std::env::temp_dir().join(format!("etiage-mcp-{}-{}", std::process::id(), n))
 }

@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "etiage"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -397,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "etiage-coeur"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -405,7 +405,7 @@ dependencies = [
 
 [[package]]
 name = "etiage-serveur"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "etiage-sondes"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "etiage-coeur",
  "libc",

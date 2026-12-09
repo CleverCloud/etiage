@@ -331,10 +331,14 @@ fn save_index(directory: &Path, found: &[Found]) {
 /// Runs a full scan or a refresh, at low priority.
 fn run_inventory(inner: Arc<Inner>, action: Action, now: u64) {
     // Low priority: the inventory must not worsen the measured load.
+    // Tests set the variable: a background thread is not scheduled while
+    // the machine is compiling, and the suite then waits forever.
     #[cfg(target_os = "macos")]
     unsafe {
-        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_BACKGROUND, 0)
-    };
+        if std::env::var_os("ETIAGE_TEST_FOREGROUND_INVENTORY").is_none() {
+            libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_BACKGROUND, 0);
+        }
+    }
     match action {
         Action::FullScan => {
             let previous_found = inner.index.lock().unwrap().clone();

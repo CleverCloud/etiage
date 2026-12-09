@@ -1,7 +1,10 @@
 # Journal
 
-## Non publié
+## 0.1.1 — 2026-12-09
 
+- Le code, les commentaires, les messages et les tests sont en anglais.
+  Les clés déjà écrites (config, inventaire, historique, réponses MCP)
+  restent les noms français.
 - `etiage installer` déclare le serveur MCP `http://127.0.0.1:47113/mcp`
   auprès des harnais dont la CLI est présente, via mcp-install 0.5.0
   (portée utilisateur). Il n'écrit pas leurs fichiers. Le hook Claude
