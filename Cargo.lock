@@ -880,8 +880,9 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "mcp-install"
-version = "0.3.0"
-source = "git+https://github.com/CleverCloud/mcp-install?rev=9fcdba0c006814ff333381b77a5fe1331b229a22#9fcdba0c006814ff333381b77a5fe1331b229a22"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3638a6e6b4054379d58689fc863cff6ecafb59836b2ad8e9f2cc31381c78d87d"
 
 [[package]]
 name = "memchr"

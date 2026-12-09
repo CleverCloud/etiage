@@ -5,6 +5,11 @@ edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/CleverCloud/etiage"
 description = "Sondes macOS d'étiage : disque, processus, notifications"
+categories = ["os"]
+
+# statfs et libproc ne compilent pas sur l'hôte Linux de docs.rs.
+[package.metadata.docs.rs]
+targets = ["aarch64-apple-darwin"]
 
 [dependencies]
 etiage-coeur.workspace = true

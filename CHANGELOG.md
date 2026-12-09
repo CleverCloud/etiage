@@ -3,7 +3,7 @@
 ## Non publié
 
 - `etiage installer` déclare le serveur MCP `http://127.0.0.1:47113/mcp`
-  auprès des harnais dont la CLI est présente, via mcp-install 0.3.0
+  auprès des harnais dont la CLI est présente, via mcp-install 0.5.0
   (portée utilisateur). Il n'écrit pas leurs fichiers. Le hook Claude
   Code reste à coller à la main. Un harnais absent, ou Amazon Q qui ne
   prend pas HTTP, laisse quand même le binaire et le LaunchAgent en place.

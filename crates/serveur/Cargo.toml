@@ -5,6 +5,11 @@ edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/CleverCloud/etiage"
 description = "Démon et serveur MCP d'étiage"
+categories = ["network-programming", "os"]
+
+# Le démon dépend des sondes macOS.
+[package.metadata.docs.rs]
+targets = ["aarch64-apple-darwin"]
 
 [dependencies]
 etiage-coeur.workspace = true

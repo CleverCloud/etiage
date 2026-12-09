@@ -34,7 +34,7 @@ aucune CLI de harnais ne sait poser ce hook.
 
 Il n'écrit pas les fichiers de configuration des harnais. Il appelle
 leurs commandes, par la crate
-[mcp-install](https://github.com/CleverCloud/mcp-install) 0.3.0.
+[mcp-install](https://github.com/CleverCloud/mcp-install) 0.5.0.
 La portée est celle de l'utilisateur. Un harnais absent est signalé, et
 l'installation continue. Amazon Q ne prend qu'un serveur stdio : il est
 signalé aussi. `etiage installer --dry-run` affiche les commandes sans
