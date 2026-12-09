@@ -1,7 +1,6 @@
-# Une étiquette v* publie le binaire macOS Apple Silicon en pièce jointe
-# de la release GitHub. Linux ne peut pas construire les sondes. La formule
-# vit dans CleverCloud/homebrew-misc, à côté de mdr, et s'aligne sur cette
-# release.
+# A v* tag publishes the Apple Silicon macOS binary as a GitHub release
+# asset. Linux cannot build the probes. The formula lives in
+# CleverCloud/homebrew-misc, next to mdr, and tracks this release.
 name: release
 
 on:
@@ -20,19 +19,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.100.0
-      - name: Vérifier l'architecture
+      - name: Check the architecture
         run: test "$(uname -m)" = "arm64"
-      - name: Construire
+      - name: Build
         run: cargo build --release -p etiage
-      - name: Vérifier la version annoncée
+      - name: Check the announced version
         run: |
           version="${GITHUB_REF_NAME#v}"
           ./target/release/etiage --version | grep -F "etiage ${version}"
-      - name: Empaqueter
+      - name: Package
         run: |
           cp LICENSE target/release/LICENSE
           tar -czf etiage-aarch64-apple-darwin.tar.gz -C target/release etiage LICENSE
-      - name: Publier
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -44,7 +43,7 @@ jobs:
           brew install CleverCloud/misc/etiage
           etiage installer
 
-          etiage installer écrit le LaunchAgent, déclare le serveur MCP local auprès des harnais dont la CLI est présente, et affiche le hook Claude Code à coller. Il n'écrit pas les fichiers de configuration des harnais. étiage ne supprime jamais rien.
+          etiage installer writes the LaunchAgent, registers the local MCP server with every harness whose CLI is present, and prints the Claude Code hook to paste. It does not write harness configuration files. etiage never deletes anything.
           EOF
           gh release create "${GITHUB_REF_NAME}" "${archive}" \
             --repo "${GITHUB_REPOSITORY}" \

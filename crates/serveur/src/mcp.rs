@@ -1,11 +1,11 @@
-//! Serveur MCP d'étiage, en HTTP streamable sur `127.0.0.1:port_mcp`, chemin `/mcp`.
+//! etiage MCP server, streamable HTTP on `127.0.0.1:port_mcp`, path `/mcp`.
 //!
-//! Contrat fixé par le plan de construction ; l'API du SDK `rmcp` 3.11 est
-//! celle lue dans sa documentation et ses tests.
+//! The contract comes from the construction plan. The `rmcp` 3 API is the
+//! one read from its documentation and its tests.
 
 use std::sync::{Arc, Mutex};
 
-use etiage_coeur::{Action, Demandeur, Element, Evenement, GIO};
+use etiage_coeur::{Action, Element, Event, GIB, Requester};
 use rmcp::handler::server::ServerHandler;
 use rmcp::model::{
     CallToolRequestMethod, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
@@ -20,104 +20,104 @@ use rmcp::transport::streamable_http_server::session::local::LocalSessionManager
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{Peer, RoleServer};
 
-use super::demon::Demon;
+use super::daemon::Daemon;
 
 pub const URI_STATE: &str = "etiage://state";
 
-/// Outils exposés aux agents.
-/// Un client abonné via `resources/subscribe` (protocole d'avant 2026-07-28).
-/// La clé est l'adresse de l'Arc d'initialisation : toutes les requêtes
-/// d'une même session la partagent, `Peer` n'est pas `Eq`.
-struct Abonne {
-    cle: usize,
+/// Tools exposed to agents.
+/// A client subscribed via `resources/subscribe` (protocol from before
+/// 2026-07-28). The key is the address of the initialization Arc: every
+/// request of one session shares it, and `Peer` is not `Eq`.
+struct Subscriber {
+    key: usize,
     peer: Peer<RoleServer>,
 }
 
-impl Clone for Abonne {
+impl Clone for Subscriber {
     fn clone(&self) -> Self {
         Self {
-            cle: self.cle,
+            key: self.key,
             peer: self.peer.clone(),
         }
     }
 }
 
-fn cle_session(peer: &Peer<RoleServer>) -> Option<usize> {
+fn session_key(peer: &Peer<RoleServer>) -> Option<usize> {
     peer.peer_info().map(|info| Arc::as_ptr(&info) as usize)
 }
 
-pub struct ServeurMcp {
-    demon: Arc<Demon>,
-    /// Clients abonnés à la ressource etiage://state (protocole ancien).
-    abonnes: Arc<Mutex<Vec<Abonne>>>,
+pub struct McpServer {
+    daemon: Arc<Daemon>,
+    /// Clients subscribed to etiage://state (legacy protocol).
+    subscribers: Arc<Mutex<Vec<Subscriber>>>,
 }
 
-impl Clone for ServeurMcp {
+impl Clone for McpServer {
     fn clone(&self) -> Self {
         Self {
-            demon: self.demon.clone(),
-            abonnes: self.abonnes.clone(),
+            daemon: self.daemon.clone(),
+            subscribers: self.subscribers.clone(),
         }
     }
 }
 
-fn schema_objet(properties: serde_json::Value, required: &[&str]) -> Arc<rmcp::model::JsonObject> {
-    let mut m = serde_json::Map::new();
-    m.insert("type".into(), "object".into());
-    m.insert("properties".into(), properties);
+fn object_schema(properties: serde_json::Value, required: &[&str]) -> Arc<rmcp::model::JsonObject> {
+    let mut map = serde_json::Map::new();
+    map.insert("type".into(), "object".into());
+    map.insert("properties".into(), properties);
     if !required.is_empty() {
-        m.insert(
+        map.insert(
             "required".into(),
             required
                 .iter()
-                .map(|r| serde_json::Value::from(*r))
+                .map(|name| serde_json::Value::from(*name))
                 .collect(),
         );
     }
-    Arc::new(m)
+    Arc::new(map)
 }
 
-impl ServeurMcp {
-    fn contenu_etat(&self) -> serde_json::Value {
-        let inv = self.demon.inventaire();
-        let maintenant = self.demon.maintenant();
-        let plus_gros: Vec<&Element> = inv.elements.iter().take(3).collect();
+impl McpServer {
+    fn state_contents(&self) -> serde_json::Value {
+        let inventory = self.daemon.inventory();
+        let now = self.daemon.now();
+        let top: Vec<&Element> = inventory.elements.iter().take(3).collect();
         serde_json::json!({
-            "state": self.demon.etat(),
-            "top_items": plus_gros,
-            // null tant qu'aucun inventaire n'a jamais été mesuré (pris_a == 0)
-            "inventory_age_s": (inv.pris_a > 0).then(|| maintenant.saturating_sub(inv.pris_a)),
+            "state": self.daemon.state(),
+            "top_items": top,
+            // null until an inventory has actually been measured (taken_at == 0)
+            "inventory_age_s": (inventory.taken_at > 0).then(|| now.saturating_sub(inventory.taken_at)),
         })
     }
 
-    fn historique_agrege(&self, heures: u32) -> serde_json::Value {
-        let heures = heures.clamp(1, 720);
-        let maintenant = self.demon.maintenant();
-        let depuis = maintenant.saturating_sub(heures as u64 * 3_600);
-        let echantillons = self.demon.historique(depuis);
-        // Au plus 200 points {instant, min_free} par tranches égales.
-        let n = echantillons.len();
+    fn aggregated_history(&self, hours: u32) -> serde_json::Value {
+        let hours = hours.clamp(1, 720);
+        let now = self.daemon.now();
+        let since = now.saturating_sub(hours as u64 * 3_600);
+        let samples = self.daemon.history(since);
+        // At most 200 points {instant, min_free}, in equal slices.
+        let n = samples.len();
         let points: Vec<serde_json::Value> = if n <= 200 {
-            echantillons
+            samples
                 .iter()
-                .map(|e| serde_json::json!({ "instant": e.instant, "min_free": e.libres }))
+                .map(|sample| serde_json::json!({ "instant": sample.instant, "min_free": sample.free }))
                 .collect()
         } else {
-            let taille = n.div_ceil(200);
-            echantillons
-                .chunks(taille)
-                .map(|tranche| {
-                    let min = tranche.iter().map(|e| e.libres).min().unwrap_or(0);
-                    let dernier = tranche.last().unwrap();
-                    serde_json::json!({ "instant": dernier.instant, "min_free": min })
+            let size = n.div_ceil(200);
+            samples
+                .chunks(size)
+                .map(|slice| {
+                    let min = slice.iter().map(|sample| sample.free).min().unwrap_or(0);
+                    let last = slice.last().unwrap();
+                    serde_json::json!({ "instant": last.instant, "min_free": min })
                 })
                 .collect()
         };
-        serde_json::json!({ "since_s": depuis, "points": points })
+        serde_json::json!({ "since_s": since, "points": points })
     }
 }
 
-impl ServerHandler for ServeurMcp {
+impl ServerHandler for McpServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
             ServerCapabilities::builder()
@@ -132,8 +132,8 @@ impl ServerHandler for ServeurMcp {
         &self,
         requested: &SubscriptionFilter,
     ) -> Option<SubscriptionFilter> {
-        // Seule etiage://state est poussée. `None` laisserait
-        // `subscriptions/listen` sans méthode pour le protocole 2026-07-28.
+        // Only etiage://state is pushed. `None` would leave
+        // `subscriptions/listen` without a method for protocol 2026-07-28.
         let mut accepted = requested.supported_by(&self.get_info().capabilities);
         if let Some(uris) = accepted.resource_subscriptions.as_mut() {
             uris.retain(|uri| uri == URI_STATE);
@@ -152,16 +152,16 @@ impl ServerHandler for ServeurMcp {
     }
 
     async fn listen(&self, context: SubscriptionContext) -> Result<(), ErrorData> {
-        // L'accusé est déjà parti. On s'abonne au canal avant le premier
-        // await : le client ne reprend la main qu'après, le premier
-        // événement ne se perd pas.
-        let mut rx = self.demon.abonne_evenements();
+        // The acknowledgement has already been sent. Subscribe to the
+        // channel before the first await: the client only resumes after
+        // that, so the first event is not lost.
+        let mut rx = self.daemon.subscribe_events();
         loop {
             tokio::select! {
                 _ = context.cancelled() => return Ok(()),
-                ev = rx.recv() => {
-                    match ev {
-                        Ok(Evenement::Montee { .. } | Evenement::Descente { .. }) => {
+                event = rx.recv() => {
+                    match event {
+                        Ok(Event::Rise { .. } | Event::Fall { .. }) => {
                             if context.sink().notify_resource_updated(URI_STATE).await.is_err() {
                                 return Ok(());
                             }
@@ -180,12 +180,12 @@ impl ServerHandler for ServeurMcp {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let vide = schema_objet(serde_json::json!({}), &[]);
-        let recuperable = schema_objet(
+        let empty = object_schema(serde_json::json!({}), &[]);
+        let recoverable = object_schema(
             serde_json::json!({ "refresh": { "type": "boolean", "default": false } }),
             &[],
         );
-        let historique = schema_objet(
+        let history = object_schema(
             serde_json::json!({ "hours": { "type": "integer", "default": 24, "maximum": 720 } }),
             &[],
         );
@@ -194,17 +194,17 @@ impl ServerHandler for ServeurMcp {
                 Tool::new(
                     "disk_state",
                     "Disk alert level, free space, fill rates, time until full, and the largest known recoverable items.",
-                    vide,
+                    empty,
                 ),
                 Tool::new(
                     "disk_recoverable",
-                    "Read-only inventory of recoverable space. Sizes are upper bounds. etiage never deletes anything: a `sans_obstacle_connu` item is not permission to delete. `refresh: true` triggers at most one refresh every 15 minutes.",
-                    recuperable,
+                    "Read-only inventory of recoverable space. Sizes are upper bounds. etiage never deletes anything: a `SansObstacleConnu` item is not permission to delete. `refresh: true` triggers at most one refresh every 15 minutes.",
+                    recoverable,
                 ),
                 Tool::new(
                     "disk_history",
                     "Aggregated history samples (at most 200 points) over `hours` (default 24, max 720).",
-                    historique,
+                    history,
                 ),
             ],
             ..Default::default()
@@ -218,11 +218,11 @@ impl ServerHandler for ServeurMcp {
         context: RequestContext<RoleServer>,
     ) -> Result<(), ErrorData> {
         if request.uri == URI_STATE {
-            if let Some(cle) = cle_session(&context.peer) {
-                let mut abonnes = self.abonnes.lock().unwrap();
-                if !abonnes.iter().any(|a| a.cle == cle) {
-                    abonnes.push(Abonne {
-                        cle,
+            if let Some(key) = session_key(&context.peer) {
+                let mut subscribers = self.subscribers.lock().unwrap();
+                if !subscribers.iter().any(|subscriber| subscriber.key == key) {
+                    subscribers.push(Subscriber {
+                        key,
                         peer: context.peer.clone(),
                     });
                 }
@@ -230,7 +230,7 @@ impl ServerHandler for ServeurMcp {
             Ok(())
         } else {
             Err(ErrorData::resource_not_found(
-                format!("ressource inconnue : {}", request.uri),
+                format!("unknown resource: {}", request.uri),
                 None,
             ))
         }
@@ -244,12 +244,15 @@ impl ServerHandler for ServeurMcp {
     ) -> Result<(), ErrorData> {
         if request.uri != URI_STATE {
             return Err(ErrorData::resource_not_found(
-                format!("ressource inconnue : {}", request.uri),
+                format!("unknown resource: {}", request.uri),
                 None,
             ));
         }
-        if let Some(cle) = cle_session(&context.peer) {
-            self.abonnes.lock().unwrap().retain(|a| a.cle != cle);
+        if let Some(key) = session_key(&context.peer) {
+            self.subscribers
+                .lock()
+                .unwrap()
+                .retain(|subscriber| subscriber.key != key);
         }
         Ok(())
     }
@@ -259,38 +262,40 @@ impl ServerHandler for ServeurMcp {
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let resultat = match request.name.as_ref() {
-            "disk_state" => CallToolResult::success(vec![ContentBlock::json(self.contenu_etat())?]),
+        let result = match request.name.as_ref() {
+            "disk_state" => {
+                CallToolResult::success(vec![ContentBlock::json(self.state_contents())?])
+            }
             "disk_recoverable" => {
-                let relancer = request
+                let refresh = request
                     .arguments
                     .as_ref()
-                    .and_then(|a| a.get("refresh"))
-                    .and_then(|v| v.as_bool())
+                    .and_then(|args| args.get("refresh"))
+                    .and_then(|value| value.as_bool())
                     .unwrap_or(false);
-                let action = if relancer {
-                    self.demon.demander_inventaire(Demandeur::Agent).await
+                let action = if refresh {
+                    self.daemon.request_inventory(Requester::Agent).await
                 } else {
-                    Action::Rien
+                    Action::Nothing
                 };
-                let inv = self.demon.inventaire();
+                let inventory = self.daemon.inventory();
                 CallToolResult::success(vec![ContentBlock::json(serde_json::json!({
                     "action": action,
-                    "inventory": inv,
+                    "inventory": inventory,
                 }))?])
             }
             "disk_history" => {
-                let heures = request
+                let hours = request
                     .arguments
                     .as_ref()
-                    .and_then(|a| a.get("hours"))
-                    .and_then(|v| v.as_u64())
+                    .and_then(|args| args.get("hours"))
+                    .and_then(|value| value.as_u64())
                     .unwrap_or(24) as u32;
-                CallToolResult::success(vec![ContentBlock::json(self.historique_agrege(heures))?])
+                CallToolResult::success(vec![ContentBlock::json(self.aggregated_history(hours))?])
             }
             _ => return Err(ErrorData::method_not_found::<CallToolRequestMethod>()),
         };
-        Ok(resultat.into())
+        Ok(result.into())
     }
 
     async fn list_resources(
@@ -298,13 +303,13 @@ impl ServerHandler for ServeurMcp {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
-        let mut ressource = Resource::new(URI_STATE, "state");
-        ressource.description = Some(
+        let mut resource = Resource::new(URI_STATE, "state");
+        resource.description = Some(
             "Current disk state watched by etiage (level, free space, time until full, largest items).".into(),
         );
-        ressource.mime_type = Some("application/json".into());
+        resource.mime_type = Some("application/json".into());
         Ok(ListResourcesResult {
-            resources: vec![ressource],
+            resources: vec![resource],
             ..Default::default()
         })
     }
@@ -316,56 +321,59 @@ impl ServerHandler for ServeurMcp {
     ) -> Result<ReadResourceResponse, ErrorData> {
         if request.uri == URI_STATE {
             Ok(ReadResourceResult::new(vec![ResourceContents::text(
-                self.contenu_etat().to_string(),
+                self.state_contents().to_string(),
                 URI_STATE,
             )])
             .into())
         } else {
             Err(ErrorData::resource_not_found(
-                format!("ressource inconnue : {}", request.uri),
+                format!("unknown resource: {}", request.uri),
                 None,
             ))
         }
     }
 }
 
-/// Sert le MCP sur `127.0.0.1:port`, chemin `/mcp`, et pousse une notification
-/// `resources/updated` aux clients à chaque montée ou descente de niveau.
-pub async fn servir_mcp(demon: Arc<Demon>, port: u16) -> anyhow::Result<()> {
-    let serveur = ServeurMcp {
-        demon: demon.clone(),
-        abonnes: Arc::new(Mutex::new(Vec::new())),
+/// Serves MCP on `127.0.0.1:port`, path `/mcp`, and pushes a
+/// `resources/updated` notification to clients on every rise or fall.
+pub async fn serve_mcp(daemon: Arc<Daemon>, port: u16) -> anyhow::Result<()> {
+    let server = McpServer {
+        daemon: daemon.clone(),
+        subscribers: Arc::new(Mutex::new(Vec::new())),
     };
 
-    // Notifications de la ressource etiage://state aux clients abonnés.
-    let mut rx = demon.abonne_evenements();
-    let abonnes = serveur.abonnes.clone();
+    // Notifications of etiage://state to subscribed clients.
+    let mut rx = daemon.subscribe_events();
+    let subscribers = server.subscribers.clone();
     tokio::spawn(async move {
-        while let Ok(ev) = rx.recv().await {
-            if matches!(ev, Evenement::Montee { .. } | Evenement::Descente { .. }) {
+        while let Ok(event) = rx.recv().await {
+            if matches!(event, Event::Rise { .. } | Event::Fall { .. }) {
                 let notification = ServerNotification::ResourceUpdatedNotification(
                     ResourceUpdatedNotification::new(ResourceUpdatedNotificationParam::new(
                         URI_STATE,
                     )),
                 );
-                let tous: Vec<Abonne> = {
-                    let mut gardes = abonnes.lock().unwrap();
-                    gardes.retain(|a| !a.peer.is_transport_closed());
-                    gardes.clone()
+                let live: Vec<Subscriber> = {
+                    let mut kept = subscribers.lock().unwrap();
+                    kept.retain(|subscriber| !subscriber.peer.is_transport_closed());
+                    kept.clone()
                 };
-                let mut morts = Vec::new();
-                for abonne in tous {
-                    if abonne
+                let mut dead = Vec::new();
+                for subscriber in live {
+                    if subscriber
                         .peer
                         .send_notification(notification.clone())
                         .await
                         .is_err()
                     {
-                        morts.push(abonne.cle);
+                        dead.push(subscriber.key);
                     }
                 }
-                if !morts.is_empty() {
-                    abonnes.lock().unwrap().retain(|a| !morts.contains(&a.cle));
+                if !dead.is_empty() {
+                    subscribers
+                        .lock()
+                        .unwrap()
+                        .retain(|subscriber| !dead.contains(&subscriber.key));
                 }
             }
         }
@@ -374,21 +382,21 @@ pub async fn servir_mcp(demon: Arc<Demon>, port: u16) -> anyhow::Result<()> {
     let config = StreamableHttpServerConfig::default()
         .with_json_response(true)
         .with_sse_keep_alive(None)
-        // Hôte épinglé avec son port (anti DNS-rebinding) et tout en-tête
-        // Origin refusé : seuls les clients MCP locaux (sans Origin) passent.
+        // Host pinned with its port (DNS-rebinding defense) and every
+        // Origin header refused: only local MCP clients (no Origin) pass.
         .with_allowed_hosts([format!("127.0.0.1:{port}"), format!("localhost:{port}")])
         .enforce_origin_validation();
-    let service: StreamableHttpService<ServeurMcp, LocalSessionManager> =
-        StreamableHttpService::new(move || Ok(serveur.clone()), Default::default(), config);
+    let service: StreamableHttpService<McpServer, LocalSessionManager> =
+        StreamableHttpService::new(move || Ok(server.clone()), Default::default(), config);
     let router = axum::Router::new().nest_service("/mcp", service);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
-    tracing::info!("étiage MCP écoute sur 127.0.0.1:{port}/mcp");
+    tracing::info!("etiage MCP listening on 127.0.0.1:{port}/mcp");
     axum::serve(listener, router).await?;
     Ok(())
 }
 
-/// Taille en Gio d'un nombre d'octets, pour les tests.
+/// Size in GiB of a byte count, for tests.
 #[allow(dead_code)]
-pub fn gio(octets: u64) -> u64 {
-    octets / GIO
+pub fn gib(bytes: u64) -> u64 {
+    bytes / GIB
 }

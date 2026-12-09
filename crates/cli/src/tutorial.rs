@@ -1,14 +1,13 @@
-//! `etiage tutorial` : affiche pourquoi étiage existe et comment l'utiliser.
-//! Texte en anglais, comme toute la surface de commande.
+//! `etiage tutorial`: why etiage exists and how to use it.
 
-/// Le tutoriel, affiché tel quel sur la sortie standard.
-pub fn texte_tutoriel() -> &'static str {
+/// The tutorial, printed as-is on standard output.
+pub fn tutorial_text() -> &'static str {
     "\
 etiage — disk-space watchdog for this Mac
 
 WHY
   Your disk fills up silently: rustc incremental caches, target/ dirs,
-  DerivedData, tool caches. etiage measures free space every 30 s, computes
+  DerivedData, tool caches. etiage watches free space every 30 s, computes
   how fast it fills and the time until full, then alerts you (macOS
   notification) and your agents (MCP tools + hook) before it is too late.
 
@@ -25,9 +24,10 @@ LEVELS (worst of: free space, time until full)
 
 SETUP (once)
   etiage installer            # ~/.local/bin, LaunchAgent, and the MCP server
-                              # on each harness CLI found on PATH (user scope)
-  then paste the Claude Code hook it prints:
+                              # by calling the harness CLIs (user scope)
+  then paste by hand the Claude Code hook it prints:
     run \"etiage hook claude-code\" on SessionStart and UserPromptSubmit
+  CLI: 127.0.0.1:47114. MCP: http://127.0.0.1:47113/mcp.
   Optional config: ~/Library/Application Support/etiage/config.json
 
 DAILY USE
@@ -59,23 +59,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn le_tutoriel_explique_le_pourquoi_et_le_comment() {
-        let t = texte_tutoriel();
-        assert!(t.contains("NEVER deletes"), "{t}");
-        assert!(t.contains("etiage status"), "{t}");
-        assert!(t.contains("etiage inventory"), "{t}");
-        assert!(t.contains("etiage history"), "{t}");
-        assert!(t.contains("etiage acknowledge --for"), "{t}");
-        assert!(t.contains("disk_state"), "{t}");
-        assert!(t.contains("disk_recoverable"), "{t}");
-        assert!(t.contains("disk_history"), "{t}");
-        assert!(t.contains("etiage://state"), "{t}");
-        assert!(t.contains("etiage installer"), "{t}");
-        assert!(t.contains("harness CLI"), "{t}");
-        assert!(t.contains("etiage hook claude-code"), "{t}");
-        // les quatre niveaux tels que `status` les affiche
-        for niveau in ["ok", "attention", "alerte", "critique"] {
-            assert!(t.contains(niveau), "{niveau} absent de {t}");
+    fn the_tutorial_explains_why_etiage_exists_and_how_to_use_it() {
+        let text = tutorial_text();
+        assert!(text.contains("NEVER deletes"), "{text}");
+        assert!(text.contains("watches"), "{text}");
+        assert!(text.contains("etiage status"), "{text}");
+        assert!(text.contains("etiage inventory"), "{text}");
+        assert!(text.contains("etiage history"), "{text}");
+        assert!(text.contains("etiage acknowledge --for"), "{text}");
+        assert!(text.contains("disk_state"), "{text}");
+        assert!(text.contains("disk_recoverable"), "{text}");
+        assert!(text.contains("disk_history"), "{text}");
+        assert!(text.contains("etiage://state"), "{text}");
+        assert!(text.contains("etiage installer"), "{text}");
+        assert!(text.contains("harness CLI"), "{text}");
+        assert!(text.contains("etiage hook claude-code"), "{text}");
+        assert!(text.contains("paste by hand"), "{text}");
+        assert!(text.contains("127.0.0.1:47114"), "{text}");
+        assert!(text.contains("127.0.0.1:47113"), "{text}");
+        // The four levels, as `status` prints them.
+        for level in ["ok", "attention", "alerte", "critique"] {
+            assert!(text.contains(level), "{level} missing from {text}");
         }
     }
 }

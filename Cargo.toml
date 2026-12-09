@@ -13,7 +13,7 @@ libc = "0.2"
 anyhow = "1"
 mcp-install = "0.5.0"
 rmcp = { version = "3", features = ["server", "transport-streamable-http-server"] }
-# La version permet à `cargo publish` de remplacer le chemin par la crate publiée.
+# The version lets `cargo publish` replace the path with the published crate.
 etiage-coeur = { version = "0.1.0", path = "crates/coeur" }
 etiage-sondes = { version = "0.1.0", path = "crates/sondes" }
 etiage-serveur = { version = "0.1.0", path = "crates/serveur" }

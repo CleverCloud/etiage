@@ -1,7 +1,6 @@
-# Même périmètre que .gitlab-ci.yml : Linux ne peut pas construire les
-# sondes macOS. Le cœur, lui, n'a ni horloge ni disque, et c'est lui que
-# cette vérification couvre. Le reste se lance avec scripts/verifier.sh
-# sur un poste macOS.
+# Same scope as .gitlab-ci.yml: Linux cannot build the macOS probes.
+# The core crate has neither a clock nor a disk, and this check covers
+# only that crate. The rest is scripts/verifier.sh on a macOS machine.
 name: ci
 
 on:

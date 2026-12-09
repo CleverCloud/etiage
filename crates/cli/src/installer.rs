@@ -1,30 +1,30 @@
-//! `etiage installer [--dry-run]` : pose le binaire et le LaunchAgent, charge
-//! l'agent, déclare le serveur MCP en appelant les CLI des harnais, puis
-//! affiche le hook Claude Code à coller à la main.
+//! `etiage installer [--dry-run]`: installs the binary and the LaunchAgent,
+//! loads the agent, registers the MCP server by calling the harness CLIs,
+//! then prints the Claude Code hook to paste by hand.
 //!
-//! Les CLI passent par mcp-install. étiage n'écrit pas les fichiers de
-//! configuration des harnais, que d'autres sessions partagent. Le hook
-//! n'a pas de commande d'installation.
+//! The CLIs go through mcp-install. etiage does not write the harness
+//! configuration files, which other sessions share. The hook has no
+//! install command.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use mcp_install::{Error, Harness, Installer, Outcome, Runner, Server};
 
-/// Identité publique du LaunchAgent.
+/// Public identity of the LaunchAgent.
 ///
-/// launchd retrouve l'agent par cette chaîne. Un nom personnel lierait
-/// chaque installation à un poste plutôt qu'au projet publié.
+/// launchd finds the agent by this string. A personal name would tie each
+/// install to one machine instead of the published project.
 pub const LABEL: &str = "com.clever-cloud.etiage";
-/// Port du serveur MCP déclaré auprès des harnais.
+/// MCP port declared to the harnesses. Kept in sync with the daemon default.
 pub const PORT_MCP: u16 = 47_113;
 
-/// Harnais auxquels on déclare le serveur HTTP local.
+/// Harnesses that receive the local HTTP server.
 ///
-/// Liste fermée, Amazon Q compris : sa CLI refuse le HTTP, et ce refus
-/// doit apparaître dans le compte rendu. `Harness` est `non_exhaustive`,
-/// donc un harnais ajouté plus tard à mcp-install n'est pas branché tout seul.
-const HARNAIS: &[Harness] = &[
+/// Closed list, Amazon Q included: its CLI refuses HTTP, and that refusal
+/// must show up in the report. `Harness` is `non_exhaustive`, so a harness
+/// added later to mcp-install is not wired in by itself.
+const HARNESSES: &[Harness] = &[
     Harness::ClaudeCode,
     Harness::Codex,
     Harness::Pi,
@@ -37,11 +37,11 @@ const HARNAIS: &[Harness] = &[
     Harness::AmazonQ,
 ];
 
-/// Génère le plist du LaunchAgent. Le binaire pointé est toujours
-/// `~/.local/bin/etiage`, jamais un répertoire `target/`.
-pub fn generer_plist(domicile: &Path, dossier_donnees: &Path) -> String {
-    let binaire = domicile.join(".local/bin/etiage");
-    let log = dossier_donnees.join("daemon.log");
+/// LaunchAgent plist. The program is always `~/.local/bin/etiage`, never a
+/// `target/` directory: launchd must not follow a build tree.
+pub fn render_plist(home: &Path, data_dir: &Path) -> String {
+    let binary = home.join(".local/bin/etiage");
+    let log = data_dir.join("daemon.log");
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -65,62 +65,58 @@ pub fn generer_plist(domicile: &Path, dossier_donnees: &Path) -> String {
 </dict>
 </plist>
 "#,
-        binaire.display(),
+        binary.display(),
         log.display(),
         log.display()
     )
 }
 
-/// Copie le binaire courant vers `~/.local/bin/etiage` et écrit le plist.
-/// Rend le chemin du plist.
-pub fn poser_fichiers(
-    domicile: &Path,
-    binaire: &Path,
-    dossier_donnees: &Path,
-) -> Result<PathBuf, String> {
-    let bin_dir = domicile.join(".local/bin");
-    std::fs::create_dir_all(&bin_dir).map_err(|e| e.to_string())?;
+/// Copies the current binary to `~/.local/bin/etiage` and writes the plist.
+/// Returns the plist path.
+pub fn install_files(home: &Path, binary: &Path, data_dir: &Path) -> Result<PathBuf, String> {
+    let bin_dir = home.join(".local/bin");
+    std::fs::create_dir_all(&bin_dir).map_err(|error| error.to_string())?;
     let bin = bin_dir.join("etiage");
-    std::fs::copy(binaire, &bin).map_err(|e| format!("copie du binaire : {e}"))?;
+    std::fs::copy(binary, &bin).map_err(|error| format!("copying the binary: {error}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| error.to_string())?;
     }
-    let agents = domicile.join("Library/LaunchAgents");
-    std::fs::create_dir_all(&agents).map_err(|e| e.to_string())?;
+    let agents = home.join("Library/LaunchAgents");
+    std::fs::create_dir_all(&agents).map_err(|error| error.to_string())?;
     let plist = agents.join(format!("{LABEL}.plist"));
-    std::fs::write(&plist, generer_plist(domicile, dossier_donnees))
-        .map_err(|e| format!("écriture du plist : {e}"))?;
+    std::fs::write(&plist, render_plist(home, data_dir))
+        .map_err(|error| format!("writing the plist: {error}"))?;
     Ok(plist)
 }
 
-/// Charge l'agent via launchctl (bootout préalable s'il est déjà chargé).
-pub fn charger_agent(plist: &Path, uid: u32) -> Result<(), String> {
-    let domaine = format!("gui/{uid}");
+/// Loads the agent with launchctl. bootout runs first so a second install
+/// replaces the loaded job; its failure is ignored when nothing was loaded.
+pub fn load_agent(plist: &Path, uid: u32) -> Result<(), String> {
+    let domain = format!("gui/{uid}");
     let _ = Command::new("launchctl")
-        .args(["bootout", &domaine, plist.to_str().unwrap_or("")])
+        .args(["bootout", &domain, plist.to_str().unwrap_or("")])
         .status();
-    let statut = Command::new("launchctl")
-        .args(["bootstrap", &domaine, plist.to_str().unwrap_or("")])
+    let status = Command::new("launchctl")
+        .args(["bootstrap", &domain, plist.to_str().unwrap_or("")])
         .status()
-        .map_err(|e| e.to_string())?;
-    if statut.success() {
+        .map_err(|error| error.to_string())?;
+    if status.success() {
         Ok(())
     } else {
-        Err(format!("launchctl bootstrap a rendu {statut}"))
+        Err(format!("launchctl bootstrap returned {status}"))
     }
 }
 
-/// Le hook Claude Code, à coller à la main.
+/// The Claude Code hook, to paste by hand.
 ///
-/// mcp-install sait déclarer un serveur. Aucune CLI de harnais ne pose
-/// ce hook.
-pub fn bloc_hook() -> String {
+/// mcp-install can register a server. No harness CLI installs this hook.
+pub fn hook_block() -> String {
     "\
-Hook Claude Code, à coller dans ~/.claude/settings.json (SessionStart et UserPromptSubmit).
-Aucune CLI de harnais ne pose ce hook :
+Claude Code hook, to paste by hand into ~/.claude/settings.json (SessionStart and UserPromptSubmit).
+No harness CLI installs this hook:
 
    \"hooks\": {
      \"SessionStart\": [
@@ -134,113 +130,112 @@ Aucune CLI de harnais ne pose ce hook :
     .to_string()
 }
 
-fn serveur_mcp() -> Result<Server, String> {
-    Server::http("etiage", format!("http://127.0.0.1:{PORT_MCP}/mcp")).map_err(|e| e.to_string())
+fn mcp_server() -> Result<Server, String> {
+    Server::http("etiage", format!("http://127.0.0.1:{PORT_MCP}/mcp"))
+        .map_err(|error| error.to_string())
 }
 
-fn ligne_commande(commande: &mcp_install::Invocation) -> String {
-    std::iter::once(commande.program.as_str())
-        .chain(commande.args.iter().map(String::as_str))
+fn command_line(command: &mcp_install::Invocation) -> String {
+    std::iter::once(command.program.as_str())
+        .chain(command.args.iter().map(String::as_str))
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-fn texte_issue(issue: Outcome) -> &'static str {
-    match issue {
-        Outcome::Installed => "déclaré",
-        Outcome::Replaced => "remplacé",
-        Outcome::AlreadyInstalled => "déjà déclaré",
-        // Une installation ne retire rien. Une variante future reste visible
-        // sans qu'on lui invente un sens.
-        _ => "terminé",
+fn outcome_text(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Installed => "registered",
+        Outcome::Replaced => "replaced",
+        Outcome::AlreadyInstalled => "already registered",
+        // An install never removes anything. A future variant stays visible
+        // without us inventing a meaning for it.
+        _ => "done",
     }
 }
 
-/// Déclare le serveur auprès de chaque harnais de [`HARNAIS`].
+/// Registers the server with each harness in [`HARNESSES`].
 ///
-/// `a_blanc` n'appelle pas le coureur : seules les commandes prévues sont
-/// écrites. Un harnais absent ou en échec ne stoppe pas les suivants.
-/// L'échec reste dans le texte. Renvoyer `Err` après la pose des fichiers
-/// ferait croire que l'installation n'a rien fait, alors que le démon est
-/// déjà en place.
-fn declarer_mcp<R: Runner>(a_blanc: bool, poseur: &Installer<R>, serveur: &Server) -> String {
+/// `dry_run` does not call the runner: only the planned commands are printed.
+/// A missing or failed harness does not stop the others. The failure stays
+/// in the text. Returning `Err` after the files are in place would imply
+/// the install did nothing, while the daemon is already there.
+fn register_mcp<R: Runner>(dry_run: bool, runner: &Installer<R>, server: &Server) -> String {
     let mut out = String::new();
-    if a_blanc {
+    if dry_run {
         out.push_str(&format!(
-            "[à blanc] déclarerait le serveur MCP etiage (http://127.0.0.1:{PORT_MCP}/mcp) :\n"
+            "[dry-run] would register the MCP server etiage (http://127.0.0.1:{PORT_MCP}/mcp):\n"
         ));
     } else {
         out.push_str(&format!(
-            "serveur MCP etiage (http://127.0.0.1:{PORT_MCP}/mcp) :\n"
+            "MCP server etiage (http://127.0.0.1:{PORT_MCP}/mcp):\n"
         ));
     }
-    for harnais in HARNAIS {
-        let texte = match poseur.install_command(*harnais, serveur) {
-            Err(e @ Error::Unsupported { .. }) => {
-                format!("{harnais} : ne prend pas ce serveur ({e})")
+    for harness in HARNESSES {
+        let text = match runner.install_command(*harness, server) {
+            Err(error @ Error::Unsupported { .. }) => {
+                format!("{harness}: does not accept this server ({error})")
             }
-            Err(e) => format!("{harnais} : {e}"),
-            Ok(commande) if a_blanc => ligne_commande(&commande),
-            Ok(_) => match poseur.install(*harnais, serveur) {
-                Ok(issue) => format!("{harnais} : {}", texte_issue(issue)),
-                Err(Error::ProgramNotFound { .. }) => format!("{harnais} : absent"),
-                Err(e @ Error::Unsupported { .. }) => {
-                    format!("{harnais} : ne prend pas ce serveur ({e})")
+            Err(error) => format!("{harness}: {error}"),
+            Ok(command) if dry_run => command_line(&command),
+            Ok(_) => match runner.install(*harness, server) {
+                Ok(outcome) => format!("{harness}: {}", outcome_text(outcome)),
+                Err(Error::ProgramNotFound { .. }) => format!("{harness}: absent"),
+                Err(error @ Error::Unsupported { .. }) => {
+                    format!("{harness}: does not accept this server ({error})")
                 }
-                Err(e) => format!("{harnais} : échec : {e}"),
+                Err(error) => format!("{harness}: failed: {error}"),
             },
         };
-        if a_blanc {
-            out.push_str(&format!("[à blanc] {texte}\n"));
+        if dry_run {
+            out.push_str(&format!("[dry-run] {text}\n"));
         } else {
-            out.push_str(&format!("{texte}\n"));
+            out.push_str(&format!("{text}\n"));
         }
     }
     out
 }
 
-/// Installe étiage. `a_blanc` : affiche ce qui serait fait sans rien toucher.
-/// `charger` : lance launchctl (désactivé dans les tests).
-/// `poseur` : les CLI des harnais. Les tests passent un coureur qui enregistre
-/// les commandes au lieu de les lancer.
+/// Installs etiage. `dry_run` prints what would happen and touches nothing.
+/// `load` runs launchctl (tests pass false). `runner` calls the harness CLIs;
+/// tests pass one that records commands instead of launching them.
 pub fn installer<R: Runner>(
-    a_blanc: bool,
-    charger: bool,
-    domicile: &Path,
-    binaire: &Path,
-    dossier_donnees: &Path,
+    dry_run: bool,
+    load: bool,
+    home: &Path,
+    binary: &Path,
+    data_dir: &Path,
     uid: u32,
-    poseur: &Installer<R>,
+    runner: &Installer<R>,
 ) -> Result<String, String> {
-    let serveur = serveur_mcp()?;
-    let plist = domicile
+    let server = mcp_server()?;
+    let plist = home
         .join("Library/LaunchAgents")
         .join(format!("{LABEL}.plist"));
-    let bin = domicile.join(".local/bin/etiage");
+    let bin = home.join(".local/bin/etiage");
     let mut out = String::new();
-    if a_blanc {
+    if dry_run {
         out += &format!(
-            "[à blanc] copierait {} vers {}\n[à blanc] écrirait le plist {}\n[à blanc] chargerait l'agent {LABEL} (launchctl bootstrap gui/{uid})\n",
-            binaire.display(),
+            "[dry-run] would copy {} to {}\n[dry-run] would write the plist {}\n[dry-run] would load agent {LABEL} (launchctl bootstrap gui/{uid})\n",
+            binary.display(),
             bin.display(),
             plist.display(),
         );
-        out += &declarer_mcp(true, poseur, &serveur);
-        out += &bloc_hook();
+        out += &register_mcp(true, runner, &server);
+        out += &hook_block();
         return Ok(out);
     }
-    let plist = poser_fichiers(domicile, binaire, dossier_donnees)?;
+    let plist = install_files(home, binary, data_dir)?;
     out += &format!(
-        "binaire posé : {}\nplist écrit : {}\n",
+        "binary installed: {}\nplist written: {}\n",
         bin.display(),
         plist.display()
     );
-    if charger {
-        charger_agent(&plist, uid)?;
-        out += &format!("agent {LABEL} chargé (launchctl bootstrap gui/{uid})\n");
+    if load {
+        load_agent(&plist, uid)?;
+        out += &format!("agent {LABEL} loaded (launchctl bootstrap gui/{uid})\n");
     }
-    out += &declarer_mcp(false, poseur, &serveur);
-    out += &bloc_hook();
+    out += &register_mcp(false, runner, &server);
+    out += &hook_block();
     Ok(out)
 }
 
@@ -250,63 +245,63 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, Mutex};
 
-    static COMPTEUR: AtomicU32 = AtomicU32::new(0);
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
 
     fn tmp() -> PathBuf {
-        let n = COMPTEUR.fetch_add(1, Ordering::SeqCst);
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
         std::env::temp_dir().join(format!("etiage-install-{}-{}", std::process::id(), n))
     }
 
-    fn preparer() -> (PathBuf, PathBuf) {
-        let d = tmp();
-        let binaire = d.join("etiage-binaire");
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(&binaire, "binaire").unwrap();
-        (d, binaire)
+    fn prepare() -> (PathBuf, PathBuf) {
+        let dir = tmp();
+        let binary = dir.join("etiage-binary");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&binary, "binary").unwrap();
+        (dir, binary)
     }
 
-    fn poseur<R: Runner>(coureur: R) -> Installer<R> {
-        Installer::with_runner(coureur).scope(mcp_install::Scope::User)
+    fn with_runner<R: Runner>(runner: R) -> Installer<R> {
+        Installer::with_runner(runner).scope(mcp_install::Scope::User)
     }
 
-    /// Panique si une commande part : le parcours à blanc ne doit rien lancer.
-    struct Interdit;
+    /// Panics if a command is launched: dry-run must not run anything.
+    struct Forbidden;
 
-    impl Runner for Interdit {
+    impl Runner for Forbidden {
         fn run(
             &self,
             invocation: &mcp_install::Invocation,
         ) -> mcp_install::Result<mcp_install::Output> {
-            panic!("le parcours à blanc a lancé {invocation:?}");
+            panic!("dry-run launched {invocation:?}");
         }
     }
 
-    /// Répond sans processus. Un `ProcessRunner` écrirait la configuration
-    /// réelle du poste qui lance les tests.
+    /// Answers without a process. A ProcessRunner would write the real
+    /// configuration of the machine running the tests.
     #[derive(Clone)]
     struct Script {
-        appels: Arc<Mutex<Vec<Vec<String>>>>,
-        politique: Politique,
+        calls: Arc<Mutex<Vec<Vec<String>>>>,
+        policy: Policy,
     }
 
     #[derive(Clone, Copy)]
-    enum Politique {
-        SelonHarnais,
-        GrokAbsent,
-        ClaudeEnEchec,
-        TousAbsents,
+    enum Policy {
+        ByHarness,
+        GrokMissing,
+        ClaudeFails,
+        AllMissing,
     }
 
     impl Script {
-        fn nouveau(politique: Politique) -> Self {
+        fn new(policy: Policy) -> Self {
             Self {
-                appels: Arc::new(Mutex::new(Vec::new())),
-                politique,
+                calls: Arc::new(Mutex::new(Vec::new())),
+                policy,
             }
         }
 
-        fn appels(&self) -> Vec<Vec<String>> {
-            self.appels.lock().expect("script").clone()
+        fn calls(&self) -> Vec<Vec<String>> {
+            self.calls.lock().expect("script").clone()
         }
     }
 
@@ -315,38 +310,34 @@ mod tests {
             &self,
             invocation: &mcp_install::Invocation,
         ) -> mcp_install::Result<mcp_install::Output> {
-            let mut ligne = vec![invocation.program.clone()];
-            ligne.extend(invocation.args.iter().cloned());
-            self.appels.lock().expect("script").push(ligne);
-            let ajoute = mcp_install::Output {
+            let mut line = vec![invocation.program.clone()];
+            line.extend(invocation.args.iter().cloned());
+            self.calls.lock().expect("script").push(line);
+            let added = mcp_install::Output {
                 status: 0,
                 stdout: "Added".to_owned(),
                 stderr: String::new(),
             };
-            match self.politique {
-                Politique::TousAbsents => Err(Error::ProgramNotFound {
+            match self.policy {
+                Policy::AllMissing => Err(Error::ProgramNotFound {
                     program: invocation.program.clone(),
                 }),
-                Politique::GrokAbsent if invocation.program == "grok" => {
+                Policy::GrokMissing if invocation.program == "grok" => {
                     Err(Error::ProgramNotFound {
                         program: "grok".to_owned(),
                     })
                 }
-                Politique::ClaudeEnEchec if invocation.program == "claude" => {
-                    Ok(mcp_install::Output {
-                        status: 2,
-                        stdout: String::new(),
-                        stderr: "nope".to_owned(),
-                    })
-                }
-                Politique::SelonHarnais if invocation.program == "claude" => {
-                    Ok(mcp_install::Output {
-                        status: 1,
-                        stdout: String::new(),
-                        stderr: "MCP server etiage already exists in user config".to_owned(),
-                    })
-                }
-                Politique::SelonHarnais
+                Policy::ClaudeFails if invocation.program == "claude" => Ok(mcp_install::Output {
+                    status: 2,
+                    stdout: String::new(),
+                    stderr: "nope".to_owned(),
+                }),
+                Policy::ByHarness if invocation.program == "claude" => Ok(mcp_install::Output {
+                    status: 1,
+                    stdout: String::new(),
+                    stderr: "MCP server etiage already exists in user config".to_owned(),
+                }),
+                Policy::ByHarness
                     if invocation.program == "codex"
                         && invocation.args.get(1).map(String::as_str) == Some("get") =>
                 {
@@ -356,188 +347,191 @@ mod tests {
                         stderr: "No MCP server named 'etiage' found.".to_owned(),
                     })
                 }
-                Politique::SelonHarnais if invocation.program == "pi" => Ok(mcp_install::Output {
+                Policy::ByHarness if invocation.program == "pi" => Ok(mcp_install::Output {
                     status: 0,
                     stdout: "Replaced user MCP server \"etiage\".".to_owned(),
                     stderr: String::new(),
                 }),
-                _ => Ok(ajoute),
+                _ => Ok(added),
             }
         }
     }
 
     #[test]
-    fn le_plist_pointe_vers_local_bin() {
-        let d = tmp();
-        let plist = generer_plist(&d, &d.join("Library/Application Support/etiage"));
+    fn the_plist_points_at_the_local_bin_binary() {
+        let dir = tmp();
+        let plist = render_plist(&dir, &dir.join("Library/Application Support/etiage"));
         assert!(plist.contains("<string>com.clever-cloud.etiage</string>"));
         assert!(plist.contains(&format!(
             "<string>{}/.local/bin/etiage</string>",
-            d.display()
+            dir.display()
         )));
         assert!(plist.contains("<string>daemon</string>"));
+        assert!(plist.contains("daemon.log"));
         assert!(!plist.contains("target"));
         assert!(plist.contains("<key>RunAtLoad</key>"));
         assert!(plist.contains("<key>KeepAlive</key>"));
-        std::fs::remove_dir_all(&d).ok();
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn installer_a_blanc_ne_touche_a_rien() {
-        let (d, binaire) = preparer();
+    fn dry_run_does_not_touch_the_disk() {
+        let (dir, binary) = prepare();
         let out = installer(
             true,
             false,
-            &d,
-            &binaire,
-            &d.join("data"),
+            &dir,
+            &binary,
+            &dir.join("data"),
             501,
-            &poseur(Interdit),
+            &with_runner(Forbidden),
         )
         .unwrap();
-        assert!(out.contains("[à blanc]"));
+        assert!(out.contains("[dry-run]"));
         assert!(out.contains("etiage hook claude-code"));
-        assert!(!d.join(".local/bin/etiage").exists());
-        assert!(!d.join("Library/LaunchAgents").exists());
-        assert!(!d.join(".claude").exists());
-        std::fs::remove_dir_all(&d).ok();
+        assert!(!dir.join(".local/bin/etiage").exists());
+        assert!(!dir.join("Library/LaunchAgents").exists());
+        assert!(!dir.join(".claude").exists());
+        assert!(!dir.join(".codex").exists());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn le_parcours_a_blanc_annonce_les_commandes_sans_les_lancer() {
-        let (d, binaire) = preparer();
-        let poseur = poseur(Interdit);
-        let serveur = serveur_mcp().unwrap();
-        let out = installer(true, false, &d, &binaire, &d.join("data"), 501, &poseur).unwrap();
-        for harnais in HARNAIS {
-            match poseur.install_command(*harnais, &serveur) {
-                Ok(commande) => {
-                    let ligne = ligne_commande(&commande);
+    fn dry_run_prints_each_install_command_without_running_it() {
+        let (dir, binary) = prepare();
+        let runner = with_runner(Forbidden);
+        let server = mcp_server().unwrap();
+        let out = installer(true, false, &dir, &binary, &dir.join("data"), 501, &runner).unwrap();
+        for harness in HARNESSES {
+            match runner.install_command(*harness, &server) {
+                Ok(command) => {
+                    let line = command_line(&command);
                     assert!(
-                        out.contains(&format!("[à blanc] {ligne}")),
-                        "{ligne} absent de {out}"
+                        out.contains(&format!("[dry-run] {line}")),
+                        "{line} missing from {out}"
                     );
                 }
                 Err(Error::Unsupported { .. }) => {
                     assert!(
-                        out.contains(&format!("{harnais} : ne prend pas")),
-                        "{harnais} absent de {out}"
+                        out.contains(&format!("{harness}: does not accept")),
+                        "{harness} missing from {out}"
                     );
                 }
-                Err(e) => panic!("{harnais} : {e}"),
+                Err(error) => panic!("{harness}: {error}"),
             }
         }
         assert!(out.contains("etiage hook claude-code"), "{out}");
-        assert!(!d.join(".claude").exists());
-        std::fs::remove_dir_all(&d).ok();
+        assert!(!dir.join(".claude").exists());
+        assert!(!dir.join(".codex").exists());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn installer_pose_le_binaire_et_le_plist_sans_toucher_aux_harnais() {
-        let (d, binaire) = preparer();
-        let data = d.join("data");
+    fn install_places_the_binary_and_plist_without_writing_harness_dirs() {
+        let (dir, binary) = prepare();
+        let data = dir.join("data");
         let out = installer(
             false,
             false,
-            &d,
-            &binaire,
+            &dir,
+            &binary,
             &data,
             501,
-            &poseur(Script::nouveau(Politique::TousAbsents)),
+            &with_runner(Script::new(Policy::AllMissing)),
         )
         .unwrap();
-        assert!(d.join(".local/bin/etiage").exists());
+        assert!(dir.join(".local/bin/etiage").exists());
         assert!(
-            d.join("Library/LaunchAgents/com.clever-cloud.etiage.plist")
+            dir.join("Library/LaunchAgents/com.clever-cloud.etiage.plist")
                 .exists()
         );
-        assert!(out.contains("claude : absent"), "{out}");
-        assert!(!d.join(".claude").exists());
-        assert!(!d.join(".codex").exists());
-        std::fs::remove_dir_all(&d).ok();
+        assert!(out.contains("claude: absent"), "{out}");
+        assert!(!dir.join(".claude").exists());
+        assert!(!dir.join(".codex").exists());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn l_installation_declare_le_serveur_sans_ecrire_les_fichiers_des_harnais() {
-        let (d, binaire) = preparer();
-        let script = Script::nouveau(Politique::SelonHarnais);
-        let poseur = poseur(script.clone());
-        let serveur = serveur_mcp().unwrap();
-        let out = installer(false, false, &d, &binaire, &d.join("data"), 501, &poseur).unwrap();
-        let appels = script.appels();
-        let programmes: Vec<&str> = appels.iter().map(|l| l[0].as_str()).collect();
+    fn install_registers_the_server_in_call_order_without_writing_harness_files() {
+        let (dir, binary) = prepare();
+        let script = Script::new(Policy::ByHarness);
+        let runner = with_runner(script.clone());
+        let server = mcp_server().unwrap();
+        let out = installer(false, false, &dir, &binary, &dir.join("data"), 501, &runner).unwrap();
+        let calls = script.calls();
+        let programs: Vec<&str> = calls.iter().map(|line| line[0].as_str()).collect();
         assert_eq!(
-            programmes,
+            programs,
             [
                 "claude", "codex", "codex", "pi", "grok", "opencode", "vibe", "gemini", "cline",
                 "amp"
             ]
         );
-        let claude = poseur
-            .install_command(Harness::ClaudeCode, &serveur)
+        let claude = runner
+            .install_command(Harness::ClaudeCode, &server)
             .unwrap();
-        assert_eq!(appels[0][0], claude.program);
-        assert_eq!(&appels[0][1..], claude.args.as_slice());
-        assert_eq!(appels[1][2], "get");
-        let codex = poseur.install_command(Harness::Codex, &serveur).unwrap();
-        assert_eq!(&appels[2][1..], codex.args.as_slice());
-        assert!(appels.iter().all(|l| l[0] != "q"), "{appels:?}");
-        assert!(out.contains("claude : déjà déclaré"), "{out}");
-        assert!(out.contains("codex : déclaré"), "{out}");
-        assert!(out.contains("pi : remplacé"), "{out}");
-        assert!(out.contains("q : ne prend pas"), "{out}");
-        assert!(!d.join(".claude").exists());
-        assert!(!d.join(".codex").exists());
-        std::fs::remove_dir_all(&d).ok();
+        assert_eq!(calls[0][0], claude.program);
+        assert_eq!(&calls[0][1..], claude.args.as_slice());
+        assert_eq!(calls[1][2], "get");
+        let codex = runner.install_command(Harness::Codex, &server).unwrap();
+        assert_eq!(&calls[2][1..], codex.args.as_slice());
+        assert!(calls.iter().all(|line| line[0] != "q"), "{calls:?}");
+        assert!(out.contains("claude: already registered"), "{out}");
+        assert!(out.contains("codex: registered"), "{out}");
+        assert!(out.contains("pi: replaced"), "{out}");
+        assert!(out.contains("q: does not accept"), "{out}");
+        assert!(!dir.join(".claude").exists());
+        assert!(!dir.join(".codex").exists());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn un_harnais_absent_laisse_le_binaire_et_le_plist() {
-        let (d, binaire) = preparer();
-        let script = Script::nouveau(Politique::GrokAbsent);
+    fn a_missing_harness_leaves_the_binary_and_the_plist() {
+        let (dir, binary) = prepare();
+        let script = Script::new(Policy::GrokMissing);
         let out = installer(
             false,
             false,
-            &d,
-            &binaire,
-            &d.join("data"),
+            &dir,
+            &binary,
+            &dir.join("data"),
             501,
-            &poseur(script.clone()),
+            &with_runner(script.clone()),
         )
         .unwrap();
-        assert!(out.contains("grok : absent"), "{out}");
-        assert!(out.contains("claude : déclaré"), "{out}");
-        assert!(script.appels().iter().any(|l| l[0] == "opencode"));
-        assert!(d.join(".local/bin/etiage").exists());
+        assert!(out.contains("grok: absent"), "{out}");
+        assert!(out.contains("claude: registered"), "{out}");
+        assert!(script.calls().iter().any(|line| line[0] == "opencode"));
+        assert!(dir.join(".local/bin/etiage").exists());
         assert!(
-            d.join("Library/LaunchAgents/com.clever-cloud.etiage.plist")
+            dir.join("Library/LaunchAgents/com.clever-cloud.etiage.plist")
                 .exists()
         );
-        std::fs::remove_dir_all(&d).ok();
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn un_echec_de_commande_reste_dans_le_compte_rendu() {
-        let (d, binaire) = preparer();
-        let script = Script::nouveau(Politique::ClaudeEnEchec);
+    fn a_failed_command_stays_in_the_report() {
+        let (dir, binary) = prepare();
+        let script = Script::new(Policy::ClaudeFails);
         let out = installer(
             false,
             false,
-            &d,
-            &binaire,
-            &d.join("data"),
+            &dir,
+            &binary,
+            &dir.join("data"),
             501,
-            &poseur(script.clone()),
+            &with_runner(script.clone()),
         )
         .unwrap();
-        assert!(out.contains("claude : échec"), "{out}");
+        assert!(out.contains("claude: failed"), "{out}");
         assert!(out.contains("nope"), "{out}");
-        assert!(script.appels().iter().any(|l| l[0] == "pi"));
-        assert!(d.join(".local/bin/etiage").exists());
+        assert!(script.calls().iter().any(|line| line[0] == "pi"));
+        assert!(dir.join(".local/bin/etiage").exists());
         assert!(
-            d.join("Library/LaunchAgents/com.clever-cloud.etiage.plist")
+            dir.join("Library/LaunchAgents/com.clever-cloud.etiage.plist")
                 .exists()
         );
-        std::fs::remove_dir_all(&d).ok();
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

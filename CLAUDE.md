@@ -7,16 +7,16 @@ Reprend la section « Contraintes globales » du plan de construction
   s'écrivent `etiage`, sans accent.
 - **étiage ne supprime jamais rien.** Le seul appel de suppression de fichier
   autorisé dans tout le code est la purge de son propre historique, dans
-  `crates/sondes/src/historique.rs`.
+  `crates/sondes/src/history.rs`.
 - Aucun parcours de disque pendant une vague de compilation, sauf demande
   forcée de l'humain.
 - Aucun réseau sortant. Les deux ports écoutent sur `127.0.0.1` seulement.
 - `CARGO_INCREMENTAL` désactivé pour ce dépôt (`.cargo/config.toml`).
-- Test d'abord. Les noms de tests sont des phrases françaises en snake_case,
-  sans accent, qui décrivent le comportement.
-- Identifiants, commentaires et messages en français. Les commentaires
+- Test d'abord. Les noms de tests sont des phrases anglaises en snake_case
+  qui décrivent le comportement.
+- Identifiants, commentaires et messages en anglais. Les commentaires
   disent le pourquoi, pas le quoi.
-- Unités : `GIO = 1 << 30` octets. Les instants sont des secondes depuis
+- Unités : `GIB = 1 << 30` octets. Les instants sont des secondes depuis
   l'époque Unix (`u64`), les durées des secondes (`u64`).
 - Gestion de versions : **jj** colocalisé, pas git (`jj git init
   --colocate`, `jj commit -m`, puis `jj bookmark set main -r @-` avant tout

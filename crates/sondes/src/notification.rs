@@ -1,26 +1,26 @@
 use std::process::Command;
 
-use super::traits::Notifieur;
+use super::traits::Notifier;
 
-/// Notification macOS via `osascript` : aucun framework supplémentaire.
-/// Une notification qui échoue est journalisée, jamais propagée.
-pub struct NotifieurMac;
+/// macOS notification via `osascript`: no extra framework.
+/// A notification that fails is logged, never propagated.
+pub struct MacNotifier;
 
-fn echapper(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+fn escape(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-impl Notifieur for NotifieurMac {
-    fn notifier(&self, titre: &str, corps: &str) {
+impl Notifier for MacNotifier {
+    fn notify(&self, title: &str, body: &str) {
         let script = format!(
             "display notification {} with title {}",
-            echapper(corps),
-            echapper(titre)
+            escape(body),
+            escape(title)
         );
         match Command::new("osascript").arg("-e").arg(&script).status() {
-            Ok(s) if s.success() => {}
-            Ok(s) => tracing::warn!("notification macOS refusée, code {s}"),
-            Err(e) => tracing::warn!("notification macOS impossible : {e}"),
+            Ok(status) if status.success() => {}
+            Ok(status) => tracing::warn!("macOS notification refused, status {status}"),
+            Err(error) => tracing::warn!("macOS notification impossible: {error}"),
         }
     }
 }

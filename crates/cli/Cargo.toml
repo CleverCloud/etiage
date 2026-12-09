@@ -4,12 +4,12 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/CleverCloud/etiage"
-description = "Surveillance de l'espace disque d'un poste macOS, sans jamais rien supprimer"
+description = "Watch disk space on a macOS machine and never delete"
 readme = "../../README.md"
 keywords = ["disk", "macos", "mcp"]
 categories = ["command-line-utilities", "os"]
 
-# docs.rs construit sur Linux. Les sondes n'y compilent pas.
+# docs.rs builds on Linux. The probes do not compile there.
 [package.metadata.docs.rs]
 targets = ["aarch64-apple-darwin"]
 

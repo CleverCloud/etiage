@@ -1,9 +1,9 @@
 pub mod config;
-pub mod demon;
+pub mod daemon;
 pub mod mcp;
-pub mod protocole;
+pub mod protocol;
 
 pub use config::Config;
-pub use demon::{Demon, Sondes};
-pub use mcp::{ServeurMcp, URI_STATE, servir_mcp};
-pub use protocole::repondre;
+pub use daemon::{Daemon, Probes};
+pub use mcp::{McpServer, URI_STATE, serve_mcp};
+pub use protocol::reply;

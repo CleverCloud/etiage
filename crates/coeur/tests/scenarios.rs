@@ -1,106 +1,107 @@
-//! Scénarios rejoués : chaque épisode mesuré du cahier des charges devient
-//! une suite d'échantillons interpolée à 30 s, rejouée par le moteur.
+//! Replayed scenarios: each measured episode from the spec becomes a
+//! sequence of samples interpolated every 30 s and fed to the engine.
 
 use std::path::PathBuf;
 
-use etiage_coeur::{Echantillon, Evenement, GIO, Moteur, Niveau, Seuils};
+use etiage_coeur::{Engine, Event, GIB, Level, Sample, Thresholds};
 
-fn donnees(nom: &str) -> PathBuf {
+fn data_file(name: &str) -> PathBuf {
+    // The fixture directory keeps its on-disk name.
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../donnees")
-        .join(nom)
+        .join(name)
 }
 
-/// Lit un CSV `secondes,gio_libres,rustc`, interpole linéairement à un pas
-/// de 30 s (`rustc` garde la valeur du point précédent), rejoue le moteur.
-fn rejouer(chemin: &PathBuf) -> Vec<(u64, Evenement)> {
-    let contenu = std::fs::read_to_string(chemin).unwrap();
-    let mut lignes = contenu.lines();
-    assert_eq!(lignes.next().unwrap(), "secondes,gio_libres,rustc");
-    let points: Vec<(u64, f64, u32)> = lignes
-        .map(|l| {
-            let mut it = l.split(',');
+/// Reads a CSV `secondes,gio_libres,rustc`, interpolates linearly at a
+/// 30 s step (`rustc` keeps the previous point's value), and replays the engine.
+fn replay(path: &PathBuf) -> Vec<(u64, Event)> {
+    let contents = std::fs::read_to_string(path).unwrap();
+    let mut lines = contents.lines();
+    assert_eq!(lines.next().unwrap(), "secondes,gio_libres,rustc");
+    let points: Vec<(u64, f64, u32)> = lines
+        .map(|line| {
+            let mut parts = line.split(',');
             (
-                it.next().unwrap().parse().unwrap(),
-                it.next().unwrap().parse().unwrap(),
-                it.next().unwrap().parse().unwrap(),
+                parts.next().unwrap().parse().unwrap(),
+                parts.next().unwrap().parse().unwrap(),
+                parts.next().unwrap().parse().unwrap(),
             )
         })
         .collect();
 
-    let mut echantillons = Vec::new();
+    let mut samples = Vec::new();
     for (i, &(t0, g0, r0)) in points.iter().enumerate() {
         match points.get(i + 1) {
             Some(&(t1, g1, _)) => {
-                let mut t = t0;
-                while t < t1 {
-                    let g = g0 + (g1 - g0) * (t - t0) as f64 / (t1 - t0) as f64;
-                    echantillons.push(Echantillon {
-                        instant: t,
-                        libres: (g * GIO as f64) as u64,
-                        total: 1_862 * GIO,
+                let mut instant = t0;
+                while instant < t1 {
+                    let gib = g0 + (g1 - g0) * (instant - t0) as f64 / (t1 - t0) as f64;
+                    samples.push(Sample {
+                        instant,
+                        free: (gib * GIB as f64) as u64,
+                        total: 1_862 * GIB,
                         rustc: r0,
                     });
-                    t += 30;
+                    instant += 30;
                 }
             }
-            None => echantillons.push(Echantillon {
+            None => samples.push(Sample {
                 instant: t0,
-                libres: (g0 * GIO as f64) as u64,
-                total: 1_862 * GIO,
+                free: (g0 * GIB as f64) as u64,
+                total: 1_862 * GIB,
                 rustc: r0,
             }),
         }
     }
 
-    let mut moteur = Moteur::new(Seuils::default());
-    let mut evenements = Vec::new();
-    for e in echantillons {
-        for ev in moteur.avancer(e) {
-            evenements.push((e.instant, ev));
+    let mut engine = Engine::new(Thresholds::default());
+    let mut events = Vec::new();
+    for sample in samples {
+        for event in engine.advance(sample) {
+            events.push((sample.instant, event));
         }
     }
-    evenements
+    events
 }
 
 #[test]
-fn la_vague_du_12_novembre_passe_en_alerte_en_moins_de_cinq_minutes() {
-    let evenements = rejouer(&donnees("2026-11-12-vague.csv"));
-    let (t, _) = evenements
+fn the_12_november_wave_reaches_alerte_in_under_five_minutes() {
+    let events = replay(&data_file("2026-11-12-vague.csv"));
+    let (instant, _) = events
         .iter()
-        .find(|(_, e)| {
+        .find(|(_, event)| {
             matches!(
-                e,
-                Evenement::Montee {
-                    vers: Niveau::Alerte,
+                event,
+                Event::Rise {
+                    to: Level::Alerte,
                     ..
                 }
             )
         })
-        .expect("une montée vers Alerte est attendue");
+        .expect("a rise to Alerte is expected");
     assert!(
-        *t <= 300,
-        "montée vers Alerte à t={t}, attendue avant 300 s"
+        *instant <= 300,
+        "rise to Alerte at t={instant}, expected before 300 s"
     );
 }
 
 #[test]
-fn la_vague_du_12_novembre_n_atteint_pas_critique() {
-    let evenements = rejouer(&donnees("2026-11-12-vague.csv"));
+fn the_12_november_wave_does_not_reach_critique() {
+    let events = replay(&data_file("2026-11-12-vague.csv"));
     assert!(
-        evenements.iter().all(|(_, e)| !matches!(
-            e,
-            Evenement::Montee {
-                vers: Niveau::Critique,
+        events.iter().all(|(_, event)| !matches!(
+            event,
+            Event::Rise {
+                to: Level::Critique,
                 ..
             }
         )),
-        "{evenements:?}"
+        "{events:?}"
     );
 }
 
 #[test]
-fn un_disque_stable_a_400_gio_ne_dit_rien_en_24_heures() {
-    let evenements = rejouer(&donnees("stable-400.csv"));
-    assert!(evenements.is_empty(), "{evenements:?}");
+fn a_disk_stable_at_400_gib_says_nothing_for_24_hours() {
+    let events = replay(&data_file("stable-400.csv"));
+    assert!(events.is_empty(), "{events:?}");
 }

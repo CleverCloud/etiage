@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/CleverCloud/etiage"
-description = "Calculs d'étiage : niveaux, vitesses, inventaire"
+description = "etiage calculations: levels, rates, and inventory"
 
 [dependencies]
 serde.workspace = true

@@ -4,10 +4,10 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/CleverCloud/etiage"
-description = "Démon et serveur MCP d'étiage"
+description = "etiage daemon and MCP server"
 categories = ["network-programming", "os"]
 
-# Le démon dépend des sondes macOS.
+# The daemon depends on the macOS probes.
 [package.metadata.docs.rs]
 targets = ["aarch64-apple-darwin"]
 
@@ -20,10 +20,10 @@ tokio.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 libc.workspace = true
-# axum sert le transport streamable HTTP de rmcp (comme dans ses propres tests)
+# axum serves rmcp's streamable HTTP transport (as in rmcp's own tests)
 axum = { version = "0.8", features = ["http1"] }
 rmcp.workspace = true
 
 [dev-dependencies]
-# client MCP réel pour les tests d'intégration (HTTP loopback uniquement)
+# Real MCP client for integration tests (HTTP loopback only)
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }

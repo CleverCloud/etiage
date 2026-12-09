@@ -1,6 +1,6 @@
 #!/bin/sh
-# Vérifie tout l'espace de travail : format, clippy, tests.
-# Doit sortir 0 avant chaque commit.
+# Checks the whole workspace: format, clippy, tests.
+# Must exit 0 before every commit.
 set -e
 cd "$(dirname "$0")/.."
 cargo fmt --all --check

@@ -1,6 +1,6 @@
-# La CI tourne sous Linux et ne couvre que la crate `coeur`, qui est pure ;
-# les autres crates dépendent d'API macOS (libc::statfs, proc_listallpids,
-# notifications) et sont vérifiées par scripts/verifier.sh sur le poste.
+# CI runs on Linux and only covers the `coeur` crate, which is pure.
+# The other crates depend on macOS APIs (libc::statfs, proc_listallpids,
+# notifications) and are checked by scripts/verifier.sh on the workstation.
 default:
   image: rust:1.100
 

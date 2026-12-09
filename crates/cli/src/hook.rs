@@ -1,356 +1,401 @@
-//! `etiage hook claude-code` : sortie pour un hook de harnais (SessionStart et
-//! UserPromptSubmit de Claude Code). Lit le JSON du harnais sur stdin,
-//! interroge le démon, n'écrit que s'il y a quelque chose à dire.
+//! `etiage hook claude-code`: output for a harness hook (SessionStart and
+//! UserPromptSubmit of Claude Code). Reads the harness JSON on stdin, asks
+//! the daemon, and writes only when there is something to say.
 //!
-//! Un hook ne doit ni bloquer ni faire échouer une session : code 0 toujours,
-//! jamais de stderr, délai maximal de 500 ms côté démon.
+//! A hook must not block or fail a session: always exit 0, never stderr,
+//! at most 500 ms waiting on the daemon.
 
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
-use etiage_coeur::{Element, Etat, GIO, Niveau, formater_duree, formater_nombre, nom_poste};
+use etiage_coeur::{Element, GIB, Level, State, format_duration, format_number, item_name};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::commandes::{analyser_etat, demander};
+use crate::commands::{parse_state, request};
 
-/// Mémoire des sessions : `sessions.json` dans le dossier de données, table
-/// `session_id -> { niveau, vu_a }`, réécrite en entier à chaque changement.
-/// Les entrées de plus de 7 jours sont omises à la réécriture. Aucun fichier
-/// n'est supprimé.
+/// Session memory: `sessions.json` in the data directory, a table
+/// `session_id -> { niveau, vu_a }`, rewritten in full on each change.
+/// Entries older than 7 days are omitted from the rewrite. No file is deleted.
+/// The rewrite stays non-atomic: a crash can only lose the session note.
 #[derive(Serialize, Deserialize, Default)]
 pub struct Sessions {
-    pub sessions: HashMap<String, SessionVu>,
+    pub sessions: HashMap<String, SessionSeen>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
-pub struct SessionVu {
-    pub niveau: Niveau,
-    pub vu_a: u64,
+pub struct SessionSeen {
+    #[serde(rename = "niveau")]
+    pub level: Level,
+    #[serde(rename = "vu_a")]
+    pub seen_at: u64,
 }
 
-pub fn charger_sessions(dossier: &Path) -> Sessions {
-    std::fs::read_to_string(dossier.join("sessions.json"))
+pub fn load_sessions(data_dir: &Path) -> Sessions {
+    std::fs::read_to_string(data_dir.join("sessions.json"))
         .ok()
-        .and_then(|c| serde_json::from_str(&c).ok())
+        .and_then(|contents| serde_json::from_str(&contents).ok())
         .unwrap_or_default()
 }
 
-pub fn sauvegarder_sessions(dossier: &Path, sessions: &Sessions, maintenant: u64) {
+pub fn save_sessions(data_dir: &Path, sessions: &Sessions, now: u64) {
     let mut sessions = Sessions {
         sessions: sessions.sessions.clone(),
     };
     sessions
         .sessions
-        .retain(|_, s| maintenant.saturating_sub(s.vu_a) <= 7 * 86_400);
+        .retain(|_, seen| now.saturating_sub(seen.seen_at) <= 7 * 86_400);
     if let Ok(json) = serde_json::to_string(&sessions) {
-        let _ = std::fs::write(dossier.join("sessions.json"), json);
+        let _ = std::fs::write(data_dir.join("sessions.json"), json);
     }
 }
 
-/// Faut-il parler à cette session ? Oui si le niveau courant diffère du
-/// dernier niveau dit à cette session ; une session jamais vue est réputée
-/// avoir entendu `ok`.
-pub fn doit_parler(sessions: &Sessions, session_id: &str, niveau: Niveau) -> bool {
+/// Should this session be told? Yes when the current level differs from the
+/// last level told to this session. A session never seen is treated as
+/// having already heard `ok`.
+pub fn should_speak(sessions: &Sessions, session_id: &str, level: Level) -> bool {
     sessions
         .sessions
         .get(session_id)
-        .map(|s| s.niveau != niveau)
-        .unwrap_or(niveau != Niveau::Ok)
+        .map(|seen| seen.level != level)
+        .unwrap_or(level != Level::Ok)
 }
 
-/// Niveau en anglais, pour le texte du hook (lu par le modèle de l'agent).
-fn niveau_anglais(n: Niveau) -> &'static str {
-    match n {
-        Niveau::Ok => "OK",
-        Niveau::Attention => "WARNING",
-        Niveau::Alerte => "ALERT",
-        Niveau::Critique => "CRITICAL",
+/// English word for the hook text. The agent model reads this; the wire
+/// token (`alerte`, `critique`) stays on the level itself.
+fn level_label(level: Level) -> &'static str {
+    match level {
+        Level::Ok => "OK",
+        Level::Attention => "WARNING",
+        Level::Alerte => "ALERT",
+        Level::Critique => "CRITICAL",
     }
 }
 
-/// Texte pour un niveau au moins `attention` (sortie du hook, en anglais).
-pub fn texte_alerte(etat: &Etat, plus_gros: &[Element]) -> String {
-    let mut s = format!(
+/// Text for a level of at least `attention` (hook output, in English).
+pub fn alert_text(state: &State, largest: &[Element]) -> String {
+    let mut text = format!(
         "[etiage] Disk {}: {} GiB free of {}",
-        niveau_anglais(etat.niveau),
-        formater_nombre(etat.libres / GIO),
-        formater_nombre(etat.total / GIO),
+        level_label(state.level),
+        format_number(state.free / GIB),
+        format_number(state.total / GIB),
     );
-    if let Some(r) = etat.restant_s {
-        s += &format!(", about {} until full.", formater_duree(r));
+    if let Some(remaining) = state.remaining_s {
+        text += &format!(", about {} until full.", format_duration(remaining));
     } else {
-        s.push('.');
+        text.push('.');
     }
-    if !plus_gros.is_empty() {
-        let postes: Vec<String> = plus_gros
+    if !largest.is_empty() {
+        let items: Vec<String> = largest
             .iter()
-            .map(|e| {
+            .map(|element| {
                 format!(
                     "{} ({} GiB)",
-                    nom_poste(&e.chemin),
-                    formater_nombre(e.octets / GIO)
+                    item_name(&element.path),
+                    format_number(element.bytes / GIB)
                 )
             })
             .collect();
-        s += &format!("\nLargest recoverable items: {}", postes.join(", "));
+        text += &format!("\nLargest recoverable items: {}", items.join(", "));
     }
-    s += "\nBefore deleting anything, call the MCP tool disk_recoverable: it reports
+    text += "\nBefore deleting anything, call the MCP tool disk_recoverable: it reports
 known obstacles (build in progress, service, unpushed work).
 etiage deletes nothing and does not authorize deleting anything.";
-    s
+    text
 }
 
-/// Texte au retour à la normale.
-pub fn texte_normal(etat: &Etat) -> String {
+/// Text when the disk is back to normal.
+pub fn normal_text(state: &State) -> String {
     format!(
         "[etiage] Disk back to normal: {} GiB free.",
-        etat.libres / GIO
+        state.free / GIB
     )
 }
 
-/// Cœur du hook, pur : given l'entrée du harnais et la réponse `etat` du
-/// démon, rend le texte à afficher (vide si rien à dire) et met à jour la
-/// mémoire des sessions.
-pub fn traiter(
-    entree: &str,
-    rep: Option<&str>,
-    sessions: &mut Sessions,
-    maintenant: u64,
-) -> String {
-    let Ok(v) = serde_json::from_str::<Value>(entree) else {
-        return String::new(); // entrée illisible : on se tait
+/// Core of the hook, pure: given the harness input and the daemon's `state`
+/// response, returns the text to show (empty when there is nothing to say)
+/// and updates the session memory.
+pub fn handle(input: &str, response: Option<&str>, sessions: &mut Sessions, now: u64) -> String {
+    let Ok(value) = serde_json::from_str::<Value>(input) else {
+        return String::new(); // unreadable input: stay silent
     };
-    let Some(session_id) = v
+    let Some(session_id) = value
         .get("session_id")
-        .and_then(|s| s.as_str())
+        .and_then(|session| session.as_str())
         .map(str::to_string)
     else {
         return String::new();
     };
-    let Some(rep) = rep else {
-        return String::new(); // démon injoignable : on se tait
+    let Some(response) = response else {
+        return String::new(); // daemon unreachable: stay silent
     };
-    let Some((etat, plus_gros)) = analyser_etat(rep) else {
+    let Some((state, largest)) = parse_state(response) else {
         return String::new();
     };
-    let Some(etat) = etat else {
+    let Some(state) = state else {
         return String::new();
     };
-    if !doit_parler(sessions, &session_id, etat.niveau) {
+    if !should_speak(sessions, &session_id, state.level) {
         return String::new();
     }
-    let texte = if etat.niveau >= Niveau::Attention {
-        texte_alerte(&etat, &plus_gros)
+    let text = if state.level >= Level::Attention {
+        alert_text(&state, &largest)
     } else {
-        texte_normal(&etat)
+        normal_text(&state)
     };
     sessions.sessions.insert(
         session_id,
-        SessionVu {
-            niveau: etat.niveau,
-            vu_a: maintenant,
+        SessionSeen {
+            level: state.level,
+            seen_at: now,
         },
     );
-    texte
+    text
 }
 
-/// Lit stdin, interroge le démon (500 ms max), écrit le texte s'il y a lieu.
-/// Ne rend jamais d'erreur : code 0 garanti par l'appelant.
-pub async fn lancer_hook_claude_code(port: u16, dossier: &Path, maintenant: u64) -> String {
-    let mut entree = String::new();
-    let _ = std::io::stdin().read_to_string(&mut entree);
-    let requete = json!({"command": "state"});
-    let rep = match tokio::time::timeout(Duration::from_millis(500), demander(port, &requete)).await
-    {
-        Ok(Ok(rep)) => Some(rep),
-        _ => None,
-    };
-    let mut sessions = charger_sessions(dossier);
-    let texte = traiter(&entree, rep.as_deref(), &mut sessions, maintenant);
-    if !texte.is_empty() {
-        sauvegarder_sessions(dossier, &sessions, maintenant);
+/// Reads stdin, asks the daemon (500 ms max), and returns the text if any.
+/// Never returns an error: the caller guarantees exit code 0.
+pub async fn run_claude_code_hook(port: u16, data_dir: &Path, now: u64) -> String {
+    let mut input = String::new();
+    let _ = std::io::stdin().read_to_string(&mut input);
+    let query = json!({"command": "state"});
+    let response =
+        match tokio::time::timeout(Duration::from_millis(500), request(port, &query)).await {
+            Ok(Ok(response)) => Some(response),
+            _ => None,
+        };
+    let mut sessions = load_sessions(data_dir);
+    let text = handle(&input, response.as_deref(), &mut sessions, now);
+    if !text.is_empty() {
+        save_sessions(data_dir, &sessions, now);
     }
-    texte
+    text
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use etiage_coeur::GIO;
+    use etiage_coeur::GIB;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    static COMPTEUR: AtomicU32 = AtomicU32::new(0);
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
 
     fn tmp() -> PathBuf {
-        let n = COMPTEUR.fetch_add(1, Ordering::SeqCst);
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
         std::env::temp_dir().join(format!("etiage-hook-{}-{}", std::process::id(), n))
     }
 
-    fn entree(session: &str) -> String {
+    fn input(session: &str) -> String {
         json!({"session_id": session, "hook_event_name": "SessionStart"}).to_string()
     }
 
-    fn reponse(niveau: &str, libres_gio: u64) -> String {
+    /// Wire JSON keeps the French field names inside `state`.
+    fn response(level: &str, free_gib: u64) -> String {
         format!(
-            "{{\"state\": {{\"niveau\": \"{niveau}\", \"depuis\": 0, \"libres\": {}, \"total\": {}, \"debit_court\": null, \"debit_long\": null, \"restant_s\": null, \"en_vague\": false, \"rustc\": 0}}, \"top_items\": []}}",
-            libres_gio * GIO,
-            1_862 * GIO
+            "{{\"state\": {{\"niveau\": \"{level}\", \"depuis\": 0, \"libres\": {}, \"total\": {}, \"debit_court\": null, \"debit_long\": null, \"restant_s\": null, \"en_vague\": false, \"rustc\": 0}}, \"top_items\": []}}",
+            free_gib * GIB,
+            1_862 * GIB
         )
     }
 
     #[test]
-    fn une_session_neuve_sur_disque_sain_n_entend_rien() {
-        let mut s = Sessions::default();
+    fn a_new_session_on_a_healthy_disk_hears_nothing() {
+        let mut sessions = Sessions::default();
         assert_eq!(
-            traiter(&entree("s1"), Some(&reponse("ok", 400)), &mut s, 1000),
+            handle(
+                &input("s1"),
+                Some(&response("ok", 400)),
+                &mut sessions,
+                1000
+            ),
             ""
         );
     }
 
     #[test]
-    fn une_session_neuve_en_alerte_est_prevenue() {
-        let mut s = Sessions::default();
-        let t = traiter(&entree("s1"), Some(&reponse("alerte", 148)), &mut s, 1000);
-        assert!(t.contains("ALERT"), "{t}");
-        assert!(t.contains("148 GiB free of 1 862"), "{t}");
+    fn a_new_session_in_alert_is_warned() {
+        let mut sessions = Sessions::default();
+        let text = handle(
+            &input("s1"),
+            Some(&response("alerte", 148)),
+            &mut sessions,
+            1000,
+        );
+        assert!(text.contains("ALERT"), "{text}");
+        assert!(text.contains("148 GiB free of 1 862"), "{text}");
     }
 
     #[test]
-    fn le_texte_alerte_groupe_le_total_et_nomme_les_postes_par_deux_composants() {
-        let etat = Etat {
-            niveau: Niveau::Alerte,
-            depuis: 0,
-            libres: 148 * GIO,
-            total: 1_862 * GIO,
-            debit_court: None,
-            debit_long: None,
-            restant_s: Some(7_800),
-            en_vague: false,
+    fn alert_text_includes_the_total_and_names_items_by_two_components() {
+        let state = State {
+            level: Level::Alerte,
+            since: 0,
+            free: 148 * GIB,
+            total: 1_862 * GIB,
+            short_rate: None,
+            long_rate: None,
+            remaining_s: Some(7_800),
+            in_wave: false,
             rustc: 0,
         };
-        let plus_gros = vec![Element {
-            chemin: "/Users/ada/src/api/integration".into(),
-            genre: etiage_coeur::Genre::Target,
-            octets: 101 * GIO,
-            derniere_ecriture: 0,
-            famille: etiage_coeur::Famille::SansObstacleConnu,
+        let largest = vec![Element {
+            path: "/Users/ada/src/api/integration".into(),
+            kind: etiage_coeur::Kind::Target,
+            bytes: 101 * GIB,
+            last_write: 0,
+            family: etiage_coeur::Family::NoKnownObstacle,
             obstacles: vec![],
         }];
-        let t = texte_alerte(&etat, &plus_gros);
-        assert!(t.contains("148 GiB free of 1 862"), "{t}");
-        assert!(t.contains("about 2 h 10 until full"), "{t}");
-        assert!(t.contains("api/integration (101 GiB)"), "{t}");
-        assert!(!t.contains("/Users/ada"), "{t}");
+        let text = alert_text(&state, &largest);
+        assert!(text.contains("148 GiB free of 1 862"), "{text}");
+        assert!(text.contains("about 2 h 10 until full"), "{text}");
+        assert!(text.contains("api/integration (101 GiB)"), "{text}");
+        assert!(!text.contains("/Users/ada"), "{text}");
     }
 
     #[test]
-    fn le_hook_ne_se_repete_pas() {
-        let mut s = Sessions::default();
-        let r = reponse("alerte", 148);
-        assert!(!traiter(&entree("s1"), Some(&r), &mut s, 1000).is_empty());
-        assert_eq!(traiter(&entree("s1"), Some(&r), &mut s, 1030), "");
-    }
-
-    #[test]
-    fn un_changement_de_niveau_est_dit_une_fois() {
-        let mut s = Sessions::default();
-        assert!(!traiter(&entree("s1"), Some(&reponse("alerte", 148)), &mut s, 1000).is_empty());
-        let t = traiter(&entree("s1"), Some(&reponse("critique", 40)), &mut s, 1030);
-        assert!(t.contains("CRITICAL"), "{t}");
+    fn the_hook_does_not_repeat_itself() {
+        let mut sessions = Sessions::default();
+        let response = response("alerte", 148);
+        assert!(!handle(&input("s1"), Some(&response), &mut sessions, 1000).is_empty());
         assert_eq!(
-            traiter(&entree("s1"), Some(&reponse("critique", 40)), &mut s, 1060),
+            handle(&input("s1"), Some(&response), &mut sessions, 1030),
             ""
         );
     }
 
     #[test]
-    fn le_retour_a_la_normale_est_dit() {
-        let mut s = Sessions::default();
-        traiter(&entree("s1"), Some(&reponse("alerte", 148)), &mut s, 1000);
-        let t = traiter(&entree("s1"), Some(&reponse("ok", 412)), &mut s, 2000);
-        assert!(t.contains("back to normal"), "{t}");
-        assert!(t.contains("412 GiB free"), "{t}");
-    }
-
-    #[test]
-    fn deux_sessions_sont_independantes() {
-        let mut s = Sessions::default();
-        let r = reponse("alerte", 148);
-        assert!(!traiter(&entree("A"), Some(&r), &mut s, 1000).is_empty());
-        assert!(!traiter(&entree("B"), Some(&r), &mut s, 1001).is_empty());
-    }
-
-    #[test]
-    fn une_entree_illisible_ne_fait_pas_echouer() {
-        let mut s = Sessions::default();
+    fn a_level_change_is_said_once() {
+        let mut sessions = Sessions::default();
+        assert!(
+            !handle(
+                &input("s1"),
+                Some(&response("alerte", 148)),
+                &mut sessions,
+                1000
+            )
+            .is_empty()
+        );
+        let text = handle(
+            &input("s1"),
+            Some(&response("critique", 40)),
+            &mut sessions,
+            1030,
+        );
+        assert!(text.contains("CRITICAL"), "{text}");
         assert_eq!(
-            traiter("pas du json", Some(&reponse("alerte", 148)), &mut s, 1000),
+            handle(
+                &input("s1"),
+                Some(&response("critique", 40)),
+                &mut sessions,
+                1060
+            ),
             ""
         );
-        assert_eq!(traiter("pas du json", None, &mut s, 1000), "");
     }
 
     #[test]
-    fn sans_reponse_du_demon_le_hook_se_tait() {
-        let mut s = Sessions::default();
-        assert_eq!(traiter(&entree("s1"), None, &mut s, 1000), "");
+    fn the_return_to_normal_is_said() {
+        let mut sessions = Sessions::default();
+        handle(
+            &input("s1"),
+            Some(&response("alerte", 148)),
+            &mut sessions,
+            1000,
+        );
+        let text = handle(
+            &input("s1"),
+            Some(&response("ok", 412)),
+            &mut sessions,
+            2000,
+        );
+        assert!(text.contains("back to normal"), "{text}");
+        assert!(text.contains("412 GiB free"), "{text}");
+    }
+
+    #[test]
+    fn two_sessions_are_independent() {
+        let mut sessions = Sessions::default();
+        let response = response("alerte", 148);
+        assert!(!handle(&input("A"), Some(&response), &mut sessions, 1000).is_empty());
+        assert!(!handle(&input("B"), Some(&response), &mut sessions, 1001).is_empty());
+    }
+
+    #[test]
+    fn unreadable_input_does_not_fail() {
+        let mut sessions = Sessions::default();
+        assert_eq!(
+            handle(
+                "not json",
+                Some(&response("alerte", 148)),
+                &mut sessions,
+                1000
+            ),
+            ""
+        );
+        assert_eq!(handle("not json", None, &mut sessions, 1000), "");
+    }
+
+    #[test]
+    fn without_a_daemon_response_the_hook_stays_silent() {
+        let mut sessions = Sessions::default();
+        assert_eq!(handle(&input("s1"), None, &mut sessions, 1000), "");
     }
 
     #[tokio::test]
-    async fn sans_demon_le_hook_se_tait_et_sort_zero() {
+    async fn without_a_daemon_the_hook_stays_silent() {
         let port = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let p = l.local_addr().unwrap().port();
-            drop(l);
-            p
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            drop(listener);
+            port
         };
-        let d = tmp();
-        std::fs::create_dir_all(&d).unwrap();
-        // stdin simulé : lancer_hook lit stdin ; on teste la partie réseau à part
-        let rep = match tokio::time::timeout(
+        let dir = tmp();
+        std::fs::create_dir_all(&dir).unwrap();
+        // The network half only: `run_claude_code_hook` also reads stdin.
+        let response = match tokio::time::timeout(
             Duration::from_millis(500),
-            demander(port, &json!({"command": "state"})),
+            request(port, &json!({"command": "state"})),
         )
         .await
         {
-            Ok(Ok(rep)) => Some(rep),
+            Ok(Ok(response)) => Some(response),
             _ => None,
         };
-        let mut s = charger_sessions(&d);
-        let t = traiter(&entree("s1"), rep.as_deref(), &mut s, 1000);
-        assert_eq!(t, "");
-        std::fs::remove_dir_all(&d).ok();
+        let mut sessions = load_sessions(&dir);
+        let text = handle(&input("s1"), response.as_deref(), &mut sessions, 1000);
+        assert_eq!(text, "");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn la_memoire_se_reecrit_et_garde_sept_jours() {
-        let d = tmp();
-        std::fs::create_dir_all(&d).unwrap();
-        let maintenant = 10_000_000u64;
-        let mut s = Sessions::default();
-        s.sessions.insert(
-            "vieille".into(),
-            SessionVu {
-                niveau: Niveau::Alerte,
-                vu_a: maintenant - 8 * 86_400,
+    fn session_memory_is_rewritten_and_keeps_seven_days() {
+        let dir = tmp();
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = 10_000_000u64;
+        let mut sessions = Sessions::default();
+        sessions.sessions.insert(
+            "old".into(),
+            SessionSeen {
+                level: Level::Alerte,
+                seen_at: now - 8 * 86_400,
             },
         );
-        s.sessions.insert(
-            "recente".into(),
-            SessionVu {
-                niveau: Niveau::Alerte,
-                vu_a: maintenant - 6 * 86_400,
+        sessions.sessions.insert(
+            "recent".into(),
+            SessionSeen {
+                level: Level::Alerte,
+                seen_at: now - 6 * 86_400,
             },
         );
-        sauvegarder_sessions(&d, &s, maintenant);
-        let relu = charger_sessions(&d);
-        assert!(!relu.sessions.contains_key("vieille"));
-        assert!(relu.sessions.contains_key("recente"));
-        assert!(d.join("sessions.json").exists());
-        std::fs::remove_dir_all(&d).ok();
+        save_sessions(&dir, &sessions, now);
+        let loaded = load_sessions(&dir);
+        assert!(!loaded.sessions.contains_key("old"));
+        assert!(loaded.sessions.contains_key("recent"));
+        assert!(dir.join("sessions.json").exists());
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
